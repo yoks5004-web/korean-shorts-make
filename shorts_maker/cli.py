@@ -1,0 +1,52 @@
+"""명령줄 실행: python -m shorts_maker 대본.txt -o output/결과.mp4"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__
+from .ffmpeg import FFmpegError
+from .render import Options, make_video
+from .script import ScriptError, load_script
+from .tts import KOREAN_VOICES
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="shorts_maker",
+        description="대본 파일로 한국어 유튜브 쇼츠(세로 MP4)를 만듭니다.",
+    )
+    p.add_argument("script", help="대본 파일 경로 (UTF-8 텍스트)")
+    p.add_argument("-o", "--output", default="output/shorts.mp4", help="출력 MP4 경로")
+    p.add_argument("--tts", choices=["edge", "silent"], default="edge",
+                   help="음성 엔진 (edge: 무료 온라인 AI 음성, silent: 무음 테스트)")
+    p.add_argument("--voice", default="sunhi",
+                   help=f"목소리: {', '.join(KOREAN_VOICES)} 또는 edge 음성 이름")
+    p.add_argument("--rate", default="+0%", help="말하기 속도 (예: +10%%, -5%%)")
+    p.add_argument("--font", default="Noto Sans CJK KR", help="자막 글꼴 이름")
+    p.add_argument("--font-size", type=int, default=84, help="자막 글자 크기")
+    p.add_argument("--fonts-dir", help="글꼴 파일(.ttf/.otf)이 있는 폴더")
+    p.add_argument("--caption-chars", type=int, default=16, help="자막 한 줄 최대 글자 수")
+    p.add_argument("--bgm", help="배경음악 파일 (mp3/wav 등)")
+    p.add_argument("--bgm-volume", type=float, default=0.12, help="배경음악 음량 (0~1)")
+    p.add_argument("--keep-temp", action="store_true", help="중간 파일 남기기 (디버깅용)")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
+    try:
+        scenes = load_script(a.script)
+        options = Options(
+            tts_engine=a.tts, voice=a.voice, rate=a.rate, font=a.font,
+            font_size=a.font_size, fonts_dir=a.fonts_dir,
+            max_caption_chars=a.caption_chars, bgm=a.bgm, bgm_volume=a.bgm_volume,
+            keep_temp=a.keep_temp,
+        )
+        make_video(scenes, a.output, options)
+    except (ScriptError, FFmpegError, RuntimeError, FileNotFoundError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+    return 0
