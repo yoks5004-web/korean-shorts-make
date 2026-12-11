@@ -73,6 +73,8 @@ python -m shorts_maker 대본폴더/ --output-dir output --skip-existing
 
 실제 주제로 쓴 예시 대본도 있습니다: `examples/water_8cups.txt` (하루 물 8잔, 꼭 마셔야 할까?). 배경은 샘플로 넣어 두었으니, 각 장면 주석에 적힌 대로 실제 사진·영상으로 바꿔 쓰세요.
 
+건강 습관 시리즈 대본 5개는 `examples/health_series/`에 있습니다 (만 보 걷기, 주말 몰아 자기, 오래 앉아 있기, 눈 20-20-20, 양치 후 헹구기). 폴더째 한 번에 만들 수 있습니다: `python -m shorts_maker examples/health_series --output-dir output`
+
 음성 생성에는 인터넷 연결이 필요합니다. 음성 없이 화면과 자막만 먼저 확인하려면 `--tts silent`를 붙이세요.
 
 ### 대본 형식
@@ -154,7 +156,7 @@ shorts_maker/
   render.py     장면 렌더링 → 전환 효과로 잇기 → 자막·배경음악 → MP4
   cli.py        명령줄 실행
   gui.py        데스크톱 화면 (tkinter)
-examples/       예시 대본(sample_script.txt, water_8cups.txt)과 샘플 사진·영상
+examples/       예시 대본(sample_script.txt, water_8cups.txt, health_series/ 5편)과 샘플 사진·영상
 tests/          단위 테스트 (python -m pytest)
 ```
 
