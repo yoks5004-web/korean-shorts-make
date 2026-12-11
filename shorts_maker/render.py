@@ -49,6 +49,9 @@ class Options:
     font_size: int = 84
     fonts_dir: str | None = None
     max_caption_chars: int = 16
+    text_color: str = "#FFFFFF"
+    highlight_color: str = "#FFD400"     # *강조* 색
+    active_color: str | None = None      # 말하는 단어 색 (None이면 사용 안 함)
     bgm: str | None = None
     bgm_volume: float = 0.12
     transition: str = "fade"
@@ -162,6 +165,9 @@ def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Pa
 def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None,
                log=print) -> Path:
     o = o or Options()
+    for color in (o.text_color, o.highlight_color, o.active_color):
+        if color:
+            subtitles.check_color(color)
     ffmpeg.require_ffmpeg()
     output = Path(output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -199,7 +205,7 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
             _pad_audio(work / f"voice{i:03d}.wav", frames, padded)
             audio_parts.append(padded)
 
-            cues += subtitles.make_cues(scene.text, start, speech[i - 1].duration,
+            cues += subtitles.make_cues(scene.caption, start, speech[i - 1].duration,
                                         o.max_caption_chars, speech[i - 1].words)
             start += frames / FPS
 
@@ -212,7 +218,9 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
                    cwd=str(work))
 
         log("자막 입히는 중")
-        subtitles.write_ass(cues, work / "subs.ass", o.width, o.height, o.font, o.font_size)
+        style = subtitles.CaptionStyle(o.font, o.font_size, o.text_color, o.highlight_color,
+                                       o.active_color)
+        subtitles.write_ass(cues, work / "subs.ass", o.width, o.height, style)
         srt = output.with_suffix(".srt")
         subtitles.write_srt(cues, srt)
 

@@ -7,7 +7,7 @@
     첫 번째 장면에서 읽을 대사입니다.
 
     [video: assets/street.mp4]
-    두 번째 장면 대사입니다.
+    두 번째 장면 대사입니다. *별표*로 감싼 말은 자막에서 강조 색으로 보입니다.
 
     세 번째 장면은 배경 지정이 없으면 단색 배경을 씁니다.
 
@@ -25,9 +25,14 @@ _DIRECTIVE = re.compile(r"^\[(image|video|color)\s*:\s*(.+?)\s*\]$", re.IGNORECA
 
 @dataclass
 class Scene:
-    text: str
+    text: str                  # 읽을 대사 (강조 표시 * 제외)
     media_type: str = "color"  # image | video | color
-    media: str = "#1e1e2e"  # 파일 경로 또는 색상
+    media: str = "#1e1e2e"     # 파일 경로 또는 색상
+    caption: str = ""          # 자막용 대사 (*강조* 표시 포함)
+
+    def __post_init__(self):
+        if not self.caption:
+            self.caption = self.text
 
 
 class ScriptError(ValueError):
@@ -55,9 +60,14 @@ def parse_script(source: str, base_dir: Path | None = None) -> list[Scene]:
                     media = str(path)
                 continue
             lines.append(line)
-        text = " ".join(lines).strip()
+        caption = " ".join(lines).strip()
+        if caption.count("*") % 2:
+            raise ScriptError(f"강조 표시(*)가 닫히지 않았습니다: {caption[:40]}")
+        text = " ".join(caption.replace("*", "").split())
         if text:
-            scenes.append(Scene(text=text, media_type=media_type, media=media))
+            scenes.append(Scene(text=text, media_type=media_type, media=media, caption=caption))
+        elif caption:
+            raise ScriptError(f"강조 표시만 있고 대사가 없는 장면이 있습니다: {caption[:40]}")
         elif media_type != "color" or lines:
             raise ScriptError(f"대사가 없는 장면이 있습니다: [{media_type}: {media}]")
     if not scenes:
