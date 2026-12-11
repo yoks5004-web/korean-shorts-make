@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ffmpeg, subtitles, tts
+from . import align, ffmpeg, subtitles, tts
 from .script import Scene
 
 FPS = 30
@@ -169,14 +169,20 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
     work = Path(tempfile.mkdtemp(prefix="shorts_"))
     try:
         n = len(scenes)
-        speech: list[float] = []
+        speech: list[tts.Speech] = []
         for i, scene in enumerate(scenes, 1):
             log(f"[{i}/{n}] 음성 생성: {scene.text[:30]}")
             speech.append(tts.synthesize(scene.text, work / f"voice{i:03d}.wav",
                                          o.tts_engine, o.voice, o.rate))
 
+        timed = [align.coverage(sc.text, sp.words) for sc, sp in zip(scenes, speech) if sp.words]
+        if timed:
+            log(f"자막 싱크: 음성의 단어 시간 사용 (대본과 일치한 글자: 최소 {min(timed) * 100:.0f}%)")
+        else:
+            log("자막 싱크: 단어 시간 정보가 없어 글자 수로 추정")
+
         duration = o.transition_duration if o.transition != "none" else 0.0
-        timeline = plan_timeline([s + o.scene_padding for s in speech], duration)
+        timeline = plan_timeline([s.duration + o.scene_padding for s in speech], duration)
 
         cues: list[subtitles.Cue] = []
         audio_parts: list[Path] = []
@@ -193,7 +199,8 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
             _pad_audio(work / f"voice{i:03d}.wav", frames, padded)
             audio_parts.append(padded)
 
-            cues += subtitles.make_cues(scene.text, start, speech[i - 1], o.max_caption_chars)
+            cues += subtitles.make_cues(scene.text, start, speech[i - 1].duration,
+                                        o.max_caption_chars, speech[i - 1].words)
             start += frames / FPS
 
         label = TRANSITIONS.get(o.transition, ("", o.transition))[1]
