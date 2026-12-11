@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+output/
+build/
+*.mp4
+!examples/assets/*.mp4

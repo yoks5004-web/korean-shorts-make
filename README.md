@@ -1,2 +1,86 @@
 # korean-shorts-make
+
 한국어 유튜브 쇼츠 자동 제작 프로그램. 대본 입력부터 사진·영상 배치, AI 음성, 자동 자막, MP4 출력까지 지원.
+
+## 현재 기능 (최소 버전 v0.1)
+
+- **대본 → 장면 나누기**: 빈 줄로 장면을 구분
+- **배경 배치**: 장면마다 사진(천천히 확대 효과), 영상(반복 재생), 단색 배경
+- **AI 음성**: Microsoft Edge 무료 한국어 음성 (여성 `sunhi`, 남성 `injoon`, `hyunsu`)
+- **자동 자막**: 대사를 짧게 나눠 음성에 맞춰 화면에 입히고, 업로드용 `.srt`도 함께 저장
+- **배경음악**: 선택 사항, 음량 조절 가능
+- **출력**: 1080×1920 세로 MP4 (30fps, H.264 + AAC)
+
+## 설치
+
+1. Python 3.10 이상
+2. [ffmpeg](https://ffmpeg.org/download.html) 설치 후 `ffmpeg -version`이 실행되는지 확인
+   - Windows: `winget install ffmpeg` / macOS: `brew install ffmpeg` / Ubuntu: `sudo apt install ffmpeg`
+3. 의존성 설치
+
+```bash
+pip install -r requirements.txt
+```
+
+## 사용법
+
+```bash
+python -m shorts_maker examples/sample_script.txt -o output/sample.mp4
+```
+
+음성 생성에는 인터넷 연결이 필요합니다. 음성 없이 화면과 자막만 먼저 확인하려면 `--tts silent`를 붙이세요.
+
+### 대본 형식
+
+```text
+# '#'으로 시작하는 줄은 주석입니다.
+[image: assets/cat.jpg]
+첫 번째 장면 대사입니다. 여러 줄로 써도 한 장면으로 이어집니다.
+
+[video: assets/street.mp4]
+두 번째 장면 대사입니다.
+
+[color: #0f3d3e]
+배경 지정이 없으면 기본 단색 배경을 씁니다.
+```
+
+- 장면은 **빈 줄**로 나눕니다.
+- 미디어 경로는 **대본 파일이 있는 폴더 기준**입니다.
+- 사진·영상은 세로 화면에 맞게 자동으로 잘립니다.
+
+### 주요 옵션
+
+| 옵션 | 설명 | 기본값 |
+|---|---|---|
+| `-o` | 출력 파일 경로 | `output/shorts.mp4` |
+| `--tts` | `edge`(AI 음성) / `silent`(무음 테스트) | `edge` |
+| `--voice` | `sunhi`, `injoon`, `hyunsu` 또는 edge 음성 이름 | `sunhi` |
+| `--rate` | 말하기 속도, 예: `+15%` | `+0%` |
+| `--font` | 자막 글꼴 이름 (Windows: `Malgun Gothic`, macOS: `Apple SD Gothic Neo`) | `Noto Sans CJK KR` |
+| `--fonts-dir` | 글꼴 파일이 있는 폴더 (설치하지 않은 글꼴 사용 시) | |
+| `--font-size` | 자막 크기 | `84` |
+| `--caption-chars` | 자막 한 줄 최대 글자 수 | `16` |
+| `--bgm`, `--bgm-volume` | 배경음악 파일과 음량(0~1) | 없음, `0.12` |
+| `--keep-temp` | 중간 파일 남기기 (디버깅) | |
+
+결과 영상 옆에 같은 이름의 `.srt` 자막 파일이 생깁니다.
+
+## 구조
+
+```text
+shorts_maker/
+  script.py     대본 파싱
+  tts.py        음성 생성 (edge / silent)
+  subtitles.py  자막 나누기·시간 배분, ASS/SRT 작성
+  render.py     장면 렌더링 → 합치기 → 자막·배경음악 → MP4
+  cli.py        명령줄 실행
+examples/       예시 대본과 샘플 사진·영상
+tests/          단위 테스트 (python -m pytest)
+```
+
+## 다음 단계 후보
+
+- 음성의 실제 단어 타이밍으로 자막 싱크 정밀화
+- 자막 강조 색, 상단 제목 고정 문구
+- 장면 전환 효과
+- 간단한 GUI (대본 입력창 + 파일 선택)
