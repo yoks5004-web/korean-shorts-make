@@ -75,7 +75,7 @@ python -m shorts_maker 대본폴더/ --output-dir output --skip-existing
 
 건강 습관 시리즈 대본 10편은 `examples/health_series/`에 있습니다 (만 보 걷기, 주말 몰아 자기, 오래 앉아 있기, 눈 20-20-20, 양치 후 헹구기, 손 씻기 20초, 스마트폰 거북목, 흐린 날 자외선, 천천히 먹기, 자기 전 스마트폰). 폴더째 한 번에 만들 수 있습니다: `python -m shorts_maker examples/health_series --output-dir output`
 
-역사 시리즈 대본은 `examples/history_series/`에 있습니다 (1편: 이순신 장군의 마지막 명령). 장면마다 `[title: ...]`로 위쪽 문구를 바꾸는 예시이며, 추천 설정은 파일 맨 위 주석에 있습니다.
+역사 시리즈 대본은 `examples/history_series/`에 있습니다 (1편: 이순신 장군의 마지막 명령, 2편: 한글 창제를 반대한 신하들). 장면마다 `[title: ...]`로 위쪽 문구를 바꾸는 예시이며, 추천 설정은 파일 맨 위 주석에 있습니다.
 
 음성 생성에는 인터넷 연결이 필요합니다. 음성 없이 화면과 자막만 먼저 확인하려면 `--tts silent`를 붙이세요.
 
