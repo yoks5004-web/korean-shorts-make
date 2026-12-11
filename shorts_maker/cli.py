@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from . import __version__
+from .batch import collect_scripts, run_batch
 from .ffmpeg import FFmpegError
 from .render import TRANSITIONS, Options, make_thumbnail, make_video
 from .script import ScriptError, load_script
@@ -15,10 +17,16 @@ from .tts import KOREAN_VOICES
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="shorts_maker",
-        description="대본 파일로 한국어 유튜브 쇼츠(세로 MP4)를 만듭니다.",
+        description="대본 파일로 한국어 유튜브 쇼츠(세로 MP4)를 만듭니다. "
+                    "대본 여러 개나 폴더를 주면 한 번에 차례대로 만듭니다.",
     )
-    p.add_argument("script", help="대본 파일 경로 (UTF-8 텍스트)")
-    p.add_argument("-o", "--output", default="output/shorts.mp4", help="출력 MP4 경로")
+    p.add_argument("scripts", nargs="+", metavar="대본",
+                   help="대본 파일(UTF-8 .txt) 또는 대본이 든 폴더. 여러 개 가능")
+    p.add_argument("-o", "--output", help="출력 MP4 경로 (대본 하나일 때, 기본 output/shorts.mp4)")
+    p.add_argument("--output-dir", help="여러 대본일 때 영상을 저장할 폴더 (기본 output). "
+                                        "영상 이름은 대본 이름을 따름")
+    p.add_argument("--skip-existing", action="store_true",
+                   help="여러 대본일 때 이미 만들어진 영상은 건너뜀 (중간에 멈춘 뒤 이어서 만들 때)")
     p.add_argument("--tts", choices=["edge", "silent"], default="edge",
                    help="음성 엔진 (edge: 무료 온라인 AI 음성, silent: 무음 테스트)")
     p.add_argument("--voice", default="sunhi",
@@ -56,7 +64,6 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     try:
-        scenes = load_script(a.script, title=a.title)
         options = Options(
             tts_engine=a.tts, voice=a.voice, rate=a.rate, font=a.font,
             font_size=a.font_size, fonts_dir=a.fonts_dir,
@@ -69,10 +76,22 @@ def main(argv: list[str] | None = None) -> int:
             transition=a.transition, transition_duration=a.transition_duration,
             keep_temp=a.keep_temp,
         )
+        is_batch = len(a.scripts) > 1 or any(Path(p).is_dir() for p in a.scripts) or a.output_dir
+        if is_batch:
+            if a.output:
+                raise ValueError("대본이 여러 개일 때는 -o 대신 --output-dir 로 저장 폴더를 정하세요.")
+            scripts = collect_scripts(a.scripts)
+            results = run_batch(scripts, a.output_dir or "output", options,
+                                skip_existing=a.skip_existing, thumbnail_only=a.thumbnail_only,
+                                title=a.title)
+            return 1 if any(r.status == "failed" for r in results) else 0
+
+        scenes = load_script(a.scripts[0], title=a.title)
+        output = a.output or "output/shorts.mp4"
         if a.thumbnail_only:
-            print(f"썸네일 완료: {make_thumbnail(scenes, a.output, options)}")
+            print(f"썸네일 완료: {make_thumbnail(scenes, output, options)}")
         else:
-            make_video(scenes, a.output, options)
+            make_video(scenes, output, options)
     except (ScriptError, FFmpegError, RuntimeError, FileNotFoundError, ValueError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 1
