@@ -52,6 +52,9 @@ class Options:
     text_color: str = "#FFFFFF"
     highlight_color: str = "#FFD400"     # *강조* 색
     active_color: str | None = None      # 말하는 단어 색 (None이면 사용 안 함)
+    title_size: int = 100                # 상단 제목 크기 (제목 글은 대본/장면에서 정함)
+    title_color: str = "#FFFFFF"
+    title_box: bool = False              # 상단 제목 뒤 반투명 띠
     bgm: str | None = None
     bgm_volume: float = 0.12
     transition: str = "fade"
@@ -165,7 +168,7 @@ def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Pa
 def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None,
                log=print) -> Path:
     o = o or Options()
-    for color in (o.text_color, o.highlight_color, o.active_color):
+    for color in (o.text_color, o.highlight_color, o.active_color, o.title_color):
         if color:
             subtitles.check_color(color)
     ffmpeg.require_ffmpeg()
@@ -219,8 +222,11 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
 
         log("자막 입히는 중")
         style = subtitles.CaptionStyle(o.font, o.font_size, o.text_color, o.highlight_color,
-                                       o.active_color)
-        subtitles.write_ass(cues, work / "subs.ass", o.width, o.height, style)
+                                       o.active_color, o.title_size, o.title_color, o.title_box)
+        scene_starts = [sum(timeline.scene_frames[:i]) / FPS for i in range(n)]
+        titles = subtitles.title_spans([sc.title for sc in scenes], scene_starts,
+                                       timeline.total_seconds)
+        subtitles.write_ass(cues, work / "subs.ass", o.width, o.height, style, titles)
         srt = output.with_suffix(".srt")
         subtitles.write_srt(cues, srt)
 

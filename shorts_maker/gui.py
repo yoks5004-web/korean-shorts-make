@@ -17,7 +17,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
 
 from .render import TRANSITIONS, Options, make_video
-from .script import ScriptError, parse_script
+from .script import _DIRECTIVE, ScriptError, parse_script
 
 VOICES = {
     "선희 (여성)": ("edge", "sunhi"),
@@ -33,6 +33,7 @@ SCRIPT_TYPES = [("대본", "*.txt"), ("모든 파일", "*.*")]
 
 PLACEHOLDER = """# 빈 줄로 장면을 나눕니다. 위 버튼으로 사진·영상을 넣을 수 있어요.
 # 말을 선택하고 [★ 강조 표시]를 누르면 자막에서 강조 색으로 보입니다.
+# 상단 제목: '|'는 줄바꿈, *별표*는 강조 색. 장면 중간에 [title: 새 제목]으로 바꿀 수 있어요.
 
 여기에 첫 번째 장면 대사를 쓰세요.
 
@@ -75,6 +76,10 @@ class App(ttk.Frame):
         self.highlight_color = tk.StringVar(value="#FFD400")
         self.active_color = tk.StringVar(value="#4DE8FF")
         self.active_on = tk.BooleanVar(value=False)
+        self.title = tk.StringVar()
+        self.title_size = tk.IntVar(value=100)
+        self.title_color = tk.StringVar(value="#FFFFFF")
+        self.title_box = tk.BooleanVar(value=False)
         self.bgm = tk.StringVar()
         self.bgm_volume = tk.IntVar(value=12)
         self.transition = tk.StringVar(value=TRANSITIONS["fade"][1])
@@ -108,13 +113,23 @@ class App(ttk.Frame):
         editor = ttk.LabelFrame(self, text="대본", padding=4)
         editor.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
         editor.columnconfigure(0, weight=1)
-        editor.rowconfigure(0, weight=1)
+        editor.rowconfigure(1, weight=1)
+        title_row = ttk.Frame(editor)
+        title_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        title_row.columnconfigure(1, weight=1)
+        ttk.Label(title_row, text="상단 제목").grid(row=0, column=0, padx=(0, 4))
+        ttk.Entry(title_row, textvariable=self.title).grid(row=0, column=1, sticky="ew")
+        ttk.Label(title_row, text="크기").grid(row=0, column=2, padx=(6, 2))
+        ttk.Spinbox(title_row, from_=40, to=200, increment=5, textvariable=self.title_size,
+                    width=4).grid(row=0, column=3)
+        self._swatch(title_row, self.title_color, "상단 제목 색").grid(row=0, column=4, padx=(6, 0))
+        ttk.Checkbutton(title_row, text="띠", variable=self.title_box).grid(row=0, column=5, padx=(6, 0))
         text_font = tkfont.nametofont("TkTextFont").copy()
         text_font.configure(size=13)
         self.text = tk.Text(editor, wrap="word", undo=True, font=text_font, width=48, height=14)
-        self.text.grid(row=0, column=0, sticky="nsew")
+        self.text.grid(row=1, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(editor, command=self.text.yview)
-        scroll.grid(row=0, column=1, sticky="ns")
+        scroll.grid(row=1, column=1, sticky="ns")
         self.text.configure(yscrollcommand=scroll.set)
         self.text.insert("1.0", PLACEHOLDER)
         self.text.tag_configure("directive", foreground="#2563eb")
@@ -262,17 +277,23 @@ class App(ttk.Frame):
                     self.text.tag_add("emphasis", f"{i}.{m.start()}", f"{i}.{m.end()}")
 
     def _insert_scene(self, directive: str) -> None:
-        """커서가 있는 장면 위에 배경 지정 줄을 넣습니다. 이미 있으면 바꿉니다."""
+        """커서가 있는 장면에 배경 지정 줄을 넣습니다. 이미 배경 줄이 있으면 바꿉니다.
+
+        제목([title: ...]) 줄은 건드리지 않습니다.
+        """
         line_no = int(self.text.index("insert").split(".")[0])
         start = line_no
         while start > 1 and self.text.get(f"{start - 1}.0", f"{start - 1}.end").strip():
             start -= 1
-        first = self.text.get(f"{start}.0", f"{start}.end").strip()
-        if not first:  # 빈 줄 위: 새 장면으로 시작
-            self.text.insert(f"{start}.0", f"{directive}\n")
-        elif first.startswith("[") and first.endswith("]"):
-            self.text.delete(f"{start}.0", f"{start}.end")
-            self.text.insert(f"{start}.0", directive)
+        last = int(self.text.index("end-1c").split(".")[0])
+        i = start
+        while i <= last and self.text.get(f"{i}.0", f"{i}.end").strip():
+            m = _DIRECTIVE.match(self.text.get(f"{i}.0", f"{i}.end").strip())
+            if m and m.group(1).lower() in ("image", "video", "color"):
+                self.text.delete(f"{i}.0", f"{i}.end")
+                self.text.insert(f"{i}.0", directive)
+                break
+            i += 1
         else:
             self.text.insert(f"{start}.0", f"{directive}\n")
         self._highlight()
@@ -366,7 +387,7 @@ class App(ttk.Frame):
             return
         base = self.script_path.parent if self.script_path else Path.cwd()
         try:
-            scenes = parse_script(self.text.get("1.0", "end-1c"), base)
+            scenes = parse_script(self.text.get("1.0", "end-1c"), base, title=self.title.get())
         except ScriptError as exc:
             messagebox.showerror("대본 오류", str(exc))
             return
@@ -386,13 +407,15 @@ class App(ttk.Frame):
                 max_caption_chars=int(self.caption_chars.get()),
                 text_color=self.text_color.get(), highlight_color=self.highlight_color.get(),
                 active_color=self.active_color.get() if self.active_on.get() else None,
+                title_size=int(self.title_size.get()), title_color=self.title_color.get(),
+                title_box=self.title_box.get(),
                 bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
                 transition=next(k for k, (_, label) in TRANSITIONS.items()
                                 if label == self.transition.get()),
                 transition_duration=float(self.transition_seconds.get()),
             )
         except (tk.TclError, ValueError):
-            messagebox.showerror("설정 오류", "자막 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
+            messagebox.showerror("설정 오류", "자막·제목 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
             return
 
         self.log.configure(state="normal")

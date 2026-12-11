@@ -7,6 +7,9 @@
 색
 - 대본에서 *별표*로 감싼 부분은 강조 색으로 표시합니다. (별표는 음성과 SRT에서 빠집니다)
 - active_color를 정하면 지금 말하고 있는 단어를 그 색으로 표시합니다.
+
+상단 제목
+- 장면별 제목을 영상 위쪽에 고정해 보여 줍니다. '|'는 줄바꿈, *별표*는 강조 색입니다.
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ class CaptionStyle:
     text_color: str = "#FFFFFF"        # 기본 글자 색
     highlight_color: str = "#FFD400"   # *강조* 색
     active_color: str | None = None    # 말하는 단어 색 (None이면 사용 안 함)
+    title_size: int = 100              # 상단 제목 글자 크기
+    title_color: str = "#FFFFFF"       # 상단 제목 글자 색
+    title_box: bool = False            # 상단 제목 뒤에 화면 너비의 반투명 검은 띠
 
 
 # ---------- 대본 글 다루기 ----------
@@ -189,6 +195,44 @@ def _ass_text(cue: Cue, style: CaptionStyle, active: int | None = None) -> str:
     return " ".join(out)
 
 
+def title_ass_text(title: str, style: CaptionStyle) -> str:
+    """제목 글을 ASS 글로: '|'는 줄바꿈, *강조*는 강조 색."""
+    lines = []
+    for line in title.split("|"):
+        parts, emph = [], False
+        for i, piece in enumerate(line.strip().split(EMPHASIS_MARK)):
+            emph = i % 2 == 1
+            if piece:
+                piece = _escape(piece)
+                parts.append(f"{{\\c&H{_bgr(style.highlight_color)}&}}{piece}{{\\r}}" if emph else piece)
+        lines.append("".join(parts))
+    return "\\N".join(lines)
+
+
+def _band_drawing(title: str, style: CaptionStyle, width: int, top: int) -> str:
+    """제목 줄 수에 맞춘, 화면 너비 전체의 반투명 띠 (ASS 도형). 알파 60 ≈ 62% 불투명."""
+    pad = round(style.title_size * 0.45)
+    y0 = max(0, top - pad)
+    y1 = top + round(len(title.split("|")) * style.title_size * 1.25) + pad
+    return (f"{{\\an7\\pos(0,0)\\bord0\\shad0\\p1}}"
+            f"m 0 {y0} l {width} {y0} l {width} {y1} l 0 {y1}{{\\p0}}")
+
+
+def title_spans(titles: list[str | None], starts: list[float], end: float
+                ) -> list[tuple[float, float, str]]:
+    """장면별 제목과 장면 시작 시각으로, 같은 제목이 이어지는 구간을 묶어 돌려줍니다."""
+    spans: list[tuple[float, float, str]] = []
+    bounds = list(starts[1:]) + [end]
+    for title, a, b in zip(titles, starts, bounds):
+        if not title:
+            continue
+        if spans and spans[-1][2] == title and abs(spans[-1][1] - a) < 1e-6:
+            spans[-1] = (spans[-1][0], b, title)
+        else:
+            spans.append((a, b, title))
+    return spans
+
+
 def ass_events(cue: Cue, style: CaptionStyle) -> list[tuple[float, float, str]]:
     """자막 조각 하나를 (시작, 끝, ASS 글) 이벤트들로 바꿉니다.
 
@@ -207,9 +251,13 @@ def ass_events(cue: Cue, style: CaptionStyle) -> list[tuple[float, float, str]]:
 
 
 def write_ass(cues: list[Cue], path: Path, width: int, height: int,
-              style: CaptionStyle | None = None) -> None:
+              style: CaptionStyle | None = None,
+              titles: list[tuple[float, float, str]] | None = None) -> None:
     style = style or CaptionStyle()
     margin_v = int(height * 0.25)
+    title_margin = int(height * 0.09)
+    title_color = f"&H00{_bgr(style.title_color)}"
+    outline = 4 if style.title_box else 7  # 띠 위에서는 테두리를 얇게
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -220,11 +268,19 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{style.font},{style.font_size},&H00{_bgr(style.text_color)},&H00{_bgr(style.text_color)},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,60,60,{margin_v},1
+Style: Title,{style.font},{style.title_size},{title_color},{title_color},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},3,8,70,70,{title_margin},1
+Style: Band,{style.font},10,&H60000000,&H60000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = [
+    lines = []
+    for a, b, t in titles or []:
+        if style.title_box:
+            lines.append(f"Dialogue: 0,{_ass_time(a)},{_ass_time(b)},Band,,0,0,0,,"
+                         + _band_drawing(t, style, width, title_margin))
+        lines.append(f"Dialogue: 1,{_ass_time(a)},{_ass_time(b)},Title,,0,0,0,,{title_ass_text(t, style)}")
+    lines += [
         f"Dialogue: 0,{_ass_time(a)},{_ass_time(b)},Default,,0,0,0,,{text}"
         for cue in cues for a, b, text in ass_events(cue, style)
     ]

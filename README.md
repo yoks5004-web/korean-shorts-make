@@ -9,6 +9,7 @@
 - **AI 음성**: Microsoft Edge 무료 한국어 음성 (여성 `sunhi`, 남성 `injoon`, `hyunsu`)
 - **자동 자막**: 대사를 짧게 나눠 화면에 입히고, 업로드용 `.srt`도 함께 저장
 - **자막 싱크**: AI 음성이 알려 주는 단어별 시간에 맞춰 각 자막이 실제로 말하는 순간에 나타남
+- **상단 제목 고정**: 영상 위쪽에 제목을 계속 띄움. 두 줄, 강조 색, 반투명 띠 지원. 장면마다 바꿀 수도 있음
 - **자막 강조 색**: `*별표*`로 감싼 말은 강조 색으로, 지금 말하는 단어는 다른 색으로 표시 (글자 색도 변경 가능)
 - **배경음악**: 선택 사항, 음량 조절 가능
 - **장면 전환 효과**: 부드럽게 겹치기, 검은/흰 화면 거쳐 가기, 밀기, 닦아내기, 원형, 확대 등 11가지 + 무작위
@@ -36,6 +37,7 @@ Windows에서는 `run_gui.bat`을 더블클릭해도 됩니다.
 ![GUI 화면](docs/gui.png)
 
 1. 왼쪽에 대본을 씁니다. 빈 줄로 장면을 나눕니다.
+   대본 위 **상단 제목** 칸에 제목을 쓰면 영상 위쪽에 계속 표시됩니다. `|`는 줄바꿈, `*별표*`는 강조 색이고, 크기·색·**띠**(반투명 배경)를 고를 수 있습니다.
 2. 대사를 넣을 장면에 커서를 두고 **사진 넣기 / 영상 넣기 / 배경색 넣기**를 누르면 그 장면의 배경이 지정됩니다.
    강조하고 싶은 말을 선택하고 **★ 강조 표시**를 누르면 `*별표*`로 감싸집니다. (다시 누르면 풀림)
 3. 오른쪽에서 목소리, 속도, 자막 글꼴·크기·색, 배경음악, 장면 전환 효과, 저장 위치를 고릅니다.
@@ -58,6 +60,8 @@ python -m shorts_maker examples/sample_script.txt -o output/sample.mp4
 
 ```text
 # '#'으로 시작하는 줄은 주석입니다.
+[title: 물 한 잔의 | *놀라운* 효과]
+
 [image: assets/cat.jpg]
 첫 번째 장면 대사입니다. 여러 줄로 써도 한 장면으로 이어집니다.
 
@@ -71,6 +75,7 @@ python -m shorts_maker examples/sample_script.txt -o output/sample.mp4
 - 장면은 **빈 줄**로 나눕니다.
 - 미디어 경로는 **대본 파일이 있는 폴더 기준**입니다.
 - 사진·영상은 세로 화면에 맞게 자동으로 잘립니다.
+- `[title: ...]`은 그 장면부터 영상 위쪽에 고정할 제목입니다. `|`는 줄바꿈, `*별표*`는 강조 색입니다. 다른 장면에서 `[title: 새 제목]`으로 바꾸거나, `[title:]`로 비워 숨길 수 있습니다.
 - `*별표*`로 감싼 말은 자막에서 강조 색으로 보입니다. 별표는 음성과 `.srt`에서는 빠집니다. 여는 별표와 닫는 별표의 짝이 맞아야 합니다.
 
 ### 주요 옵션
@@ -88,6 +93,9 @@ python -m shorts_maker examples/sample_script.txt -o output/sample.mp4
 | `--text-color` | 자막 글자 색 (`#RRGGBB`) | `#FFFFFF` |
 | `--highlight-color` | `*강조*` 색 | `#FFD400` (노랑) |
 | `--active-color [색]` | 지금 말하는 단어를 이 색으로 표시. 색을 생략하면 하늘색 | 사용 안 함 |
+| `--title` | 처음부터 쓸 상단 제목 (대본의 `[title:]`이 나오면 그 장면부터 바뀜) | 없음 |
+| `--title-size`, `--title-color` | 상단 제목 크기와 색 | `100`, `#FFFFFF` |
+| `--title-box` | 상단 제목 뒤에 화면 너비의 반투명 검은 띠 | 사용 안 함 |
 | `--bgm`, `--bgm-volume` | 배경음악 파일과 음량(0~1) | 없음, `0.12` |
 | `--transition` | 장면 전환: `fade`, `fadeblack`, `fadewhite`, `dissolve`, `slideleft`, `slideup`, `wipeleft`, `smoothleft`, `circleopen`, `zoomin`, `radial`, `random`, `none` | `fade` |
 | `--transition-duration` | 전환 길이(초). 짧은 장면에서는 자동으로 줄어듭니다 | `0.5` |
@@ -106,7 +114,7 @@ shorts_maker/
   script.py     대본 파싱
   tts.py        음성 생성 (edge / silent)
   align.py      음성 단어 시간 ↔ 대본 글자 맞추기
-  subtitles.py  자막 나누기·시간 정하기, 강조 색, ASS/SRT 작성
+  subtitles.py  자막 나누기·시간 정하기, 강조 색, 상단 제목, ASS/SRT 작성
   render.py     장면 렌더링 → 전환 효과로 잇기 → 자막·배경음악 → MP4
   cli.py        명령줄 실행
   gui.py        데스크톱 화면 (tkinter)
@@ -116,4 +124,5 @@ tests/          단위 테스트 (python -m pytest)
 
 ## 다음 단계 후보
 
-- 상단 제목 고정 문구
+- 썸네일 이미지 자동 생성
+- 여러 대본 한 번에 만들기
