@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import align, ffmpeg, subtitles, tts
+from . import align, ffmpeg, subtitles, thumbnail, tts
 from .script import Scene
 
 FPS = 30
@@ -55,6 +55,9 @@ class Options:
     title_size: int = 100                # 상단 제목 크기 (제목 글은 대본/장면에서 정함)
     title_color: str = "#FFFFFF"
     title_box: bool = False              # 상단 제목 뒤 반투명 띠
+    thumbnail: bool = True               # 영상과 함께 썸네일 JPG 만들기
+    thumbnail_text: str | None = None    # 썸네일 문구 (없으면 [thumbnail:] → 제목 → 첫 문장)
+    thumbnail_size: int = 140
     bgm: str | None = None
     bgm_volume: float = 0.12
     transition: str = "fade"
@@ -98,6 +101,27 @@ def plan_timeline(scene_seconds: list[float], transition_seconds: float) -> Time
         boundary += f
         offsets.append((boundary - half) / FPS)
     return Timeline(frames, clips, offsets, d)
+
+
+def caption_style(o: Options) -> subtitles.CaptionStyle:
+    return subtitles.CaptionStyle(o.font, o.font_size, o.text_color, o.highlight_color,
+                                  o.active_color, o.title_size, o.title_color, o.title_box)
+
+
+def check_options(o: Options) -> None:
+    for color in (o.text_color, o.highlight_color, o.active_color, o.title_color):
+        if color:
+            subtitles.check_color(color)
+
+
+def make_thumbnail(scenes: list[Scene], video_output: str | Path, o: Options | None = None) -> Path:
+    """영상 없이 썸네일만 만듭니다. 영상 파일 이름 옆에 _thumbnail.jpg로 저장합니다."""
+    o = o or Options()
+    check_options(o)
+    ffmpeg.require_ffmpeg()
+    return thumbnail.make_thumbnail(
+        scenes, thumbnail.thumbnail_path(Path(video_output).resolve()), caption_style(o),
+        o.width, o.height, o.thumbnail_text, o.thumbnail_size, o.fonts_dir)
 
 
 def _video_args() -> list[str]:
@@ -168,9 +192,7 @@ def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Pa
 def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None,
                log=print) -> Path:
     o = o or Options()
-    for color in (o.text_color, o.highlight_color, o.active_color, o.title_color):
-        if color:
-            subtitles.check_color(color)
+    check_options(o)
     ffmpeg.require_ffmpeg()
     output = Path(output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -221,8 +243,7 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
                    cwd=str(work))
 
         log("자막 입히는 중")
-        style = subtitles.CaptionStyle(o.font, o.font_size, o.text_color, o.highlight_color,
-                                       o.active_color, o.title_size, o.title_color, o.title_box)
+        style = caption_style(o)
         scene_starts = [sum(timeline.scene_frames[:i]) / FPS for i in range(n)]
         titles = subtitles.title_spans([sc.title for sc in scenes], scene_starts,
                                        timeline.total_seconds)
@@ -252,8 +273,14 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
         ]
         ffmpeg.run(args, cwd=str(work))
 
+        thumb_note = ""
+        if o.thumbnail:
+            log("썸네일 만드는 중")
+            thumb = make_thumbnail(scenes, output, o)
+            thumb_note = f", 썸네일: {thumb.name}"
+
         total = ffmpeg.duration(str(output))
-        log(f"완료: {output} ({total:.1f}초), 자막 파일: {srt}")
+        log(f"완료: {output} ({total:.1f}초), 자막 파일: {srt.name}{thumb_note}")
         if total > 60:
             log("주의: 60초를 넘으면 쇼츠로 분류되지 않을 수 있습니다.")
         return output

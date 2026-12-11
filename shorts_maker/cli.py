@@ -7,7 +7,7 @@ import sys
 
 from . import __version__
 from .ffmpeg import FFmpegError
-from .render import TRANSITIONS, Options, make_video
+from .render import TRANSITIONS, Options, make_thumbnail, make_video
 from .script import ScriptError, load_script
 from .tts import KOREAN_VOICES
 
@@ -37,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title-size", type=int, default=100, help="상단 제목 글자 크기")
     p.add_argument("--title-color", default="#FFFFFF", help="상단 제목 글자 색 (#RRGGBB)")
     p.add_argument("--title-box", action="store_true", help="상단 제목 뒤에 반투명 검은 띠")
+    p.add_argument("--thumbnail-text",
+                   help="썸네일 문구 ('|' 줄바꿈, *강조*). 없으면 [thumbnail:] → 상단 제목 → 첫 문장")
+    p.add_argument("--thumbnail-size", type=int, default=140, help="썸네일 글자 크기")
+    p.add_argument("--no-thumbnail", action="store_true", help="썸네일을 만들지 않음")
+    p.add_argument("--thumbnail-only", action="store_true",
+                   help="영상은 만들지 않고 썸네일만 빠르게 만듦 (미리 보기용)")
     p.add_argument("--bgm", help="배경음악 파일 (mp3/wav 등)")
     p.add_argument("--bgm-volume", type=float, default=0.12, help="배경음악 음량 (0~1)")
     p.add_argument("--transition", choices=list(TRANSITIONS), default="fade",
@@ -57,11 +63,16 @@ def main(argv: list[str] | None = None) -> int:
             max_caption_chars=a.caption_chars, text_color=a.text_color,
             highlight_color=a.highlight_color, active_color=a.active_color,
             title_size=a.title_size, title_color=a.title_color, title_box=a.title_box,
+            thumbnail=not a.no_thumbnail, thumbnail_text=a.thumbnail_text,
+            thumbnail_size=a.thumbnail_size,
             bgm=a.bgm, bgm_volume=a.bgm_volume,
             transition=a.transition, transition_duration=a.transition_duration,
             keep_temp=a.keep_temp,
         )
-        make_video(scenes, a.output, options)
+        if a.thumbnail_only:
+            print(f"썸네일 완료: {make_thumbnail(scenes, a.output, options)}")
+        else:
+            make_video(scenes, a.output, options)
     except (ScriptError, FFmpegError, RuntimeError, FileNotFoundError, ValueError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 1
