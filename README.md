@@ -71,6 +71,8 @@ python -m shorts_maker 대본폴더/ --output-dir output --skip-existing
 - `--skip-existing`: 이미 만든 영상은 건너뜁니다. 중간에 멈췄거나 실패한 대본만 고친 뒤 다시 돌릴 때 쓰세요.
 - 옵션은 대본 이름 **뒤에** 쓰세요. (`--active-color`처럼 값을 생략할 수 있는 옵션 뒤에 대본 이름이 오면 색으로 읽힐 수 있습니다)
 
+실제 주제로 쓴 예시 대본도 있습니다: `examples/water_8cups.txt` (하루 물 8잔, 꼭 마셔야 할까?). 배경은 샘플로 넣어 두었으니, 각 장면 주석에 적힌 대로 실제 사진·영상으로 바꿔 쓰세요.
+
 음성 생성에는 인터넷 연결이 필요합니다. 음성 없이 화면과 자막만 먼저 확인하려면 `--tts silent`를 붙이세요.
 
 ### 대본 형식
@@ -152,7 +154,7 @@ shorts_maker/
   render.py     장면 렌더링 → 전환 효과로 잇기 → 자막·배경음악 → MP4
   cli.py        명령줄 실행
   gui.py        데스크톱 화면 (tkinter)
-examples/       예시 대본과 샘플 사진·영상
+examples/       예시 대본(sample_script.txt, water_8cups.txt)과 샘플 사진·영상
 tests/          단위 테스트 (python -m pytest)
 ```
 
