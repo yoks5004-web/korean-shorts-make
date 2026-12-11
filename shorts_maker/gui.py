@@ -16,7 +16,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
 
-from .render import TRANSITIONS, Options, make_video
+from .render import TRANSITIONS, Options, make_thumbnail, make_video
+from .thumbnail import thumbnail_path
 from .script import _DIRECTIVE, ScriptError, parse_script
 
 VOICES = {
@@ -34,6 +35,7 @@ SCRIPT_TYPES = [("대본", "*.txt"), ("모든 파일", "*.*")]
 PLACEHOLDER = """# 빈 줄로 장면을 나눕니다. 위 버튼으로 사진·영상을 넣을 수 있어요.
 # 말을 선택하고 [★ 강조 표시]를 누르면 자막에서 강조 색으로 보입니다.
 # 상단 제목: '|'는 줄바꿈, *별표*는 강조 색. 장면 중간에 [title: 새 제목]으로 바꿀 수 있어요.
+# 썸네일 문구를 비워 두면 상단 제목(없으면 첫 문장)을 씁니다.
 
 여기에 첫 번째 장면 대사를 쓰세요.
 
@@ -66,6 +68,7 @@ class App(ttk.Frame):
         self.messages: queue.Queue = queue.Queue()
         self.worker: threading.Thread | None = None
         self.last_output: Path | None = None
+        self.last_thumbnail: Path | None = None
 
         self.voice = tk.StringVar(value=next(iter(VOICES)))
         self.rate = tk.IntVar(value=0)
@@ -80,6 +83,8 @@ class App(ttk.Frame):
         self.title_size = tk.IntVar(value=100)
         self.title_color = tk.StringVar(value="#FFFFFF")
         self.title_box = tk.BooleanVar(value=False)
+        self.thumb_text = tk.StringVar()
+        self.thumb_on = tk.BooleanVar(value=True)
         self.bgm = tk.StringVar()
         self.bgm_volume = tk.IntVar(value=12)
         self.transition = tk.StringVar(value=TRANSITIONS["fade"][1])
@@ -113,7 +118,7 @@ class App(ttk.Frame):
         editor = ttk.LabelFrame(self, text="대본", padding=4)
         editor.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
         editor.columnconfigure(0, weight=1)
-        editor.rowconfigure(1, weight=1)
+        editor.rowconfigure(2, weight=1)
         title_row = ttk.Frame(editor)
         title_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
         title_row.columnconfigure(1, weight=1)
@@ -124,12 +129,17 @@ class App(ttk.Frame):
                     width=4).grid(row=0, column=3)
         self._swatch(title_row, self.title_color, "상단 제목 색").grid(row=0, column=4, padx=(6, 0))
         ttk.Checkbutton(title_row, text="띠", variable=self.title_box).grid(row=0, column=5, padx=(6, 0))
+        ttk.Label(title_row, text="썸네일 문구").grid(row=1, column=0, padx=(0, 4), pady=(4, 0))
+        ttk.Entry(title_row, textvariable=self.thumb_text).grid(row=1, column=1, columnspan=3,
+                                                                sticky="ew", pady=(4, 0))
+        ttk.Checkbutton(title_row, text="썸네일 만들기", variable=self.thumb_on).grid(
+            row=1, column=4, columnspan=2, sticky="w", padx=(6, 0), pady=(4, 0))
         text_font = tkfont.nametofont("TkTextFont").copy()
         text_font.configure(size=13)
         self.text = tk.Text(editor, wrap="word", undo=True, font=text_font, width=48, height=14)
-        self.text.grid(row=1, column=0, sticky="nsew")
+        self.text.grid(row=2, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(editor, command=self.text.yview)
-        scroll.grid(row=1, column=1, sticky="ns")
+        scroll.grid(row=2, column=1, sticky="ns")
         self.text.configure(yscrollcommand=scroll.set)
         self.text.insert("1.0", PLACEHOLDER)
         self.text.tag_configure("directive", foreground="#2563eb")
@@ -214,6 +224,12 @@ class App(ttk.Frame):
         self.folder_btn = ttk.Button(actions, text="폴더 열기", state="disabled",
                                      command=lambda: self.last_output and open_path(self.last_output.parent))
         self.folder_btn.grid(row=0, column=3, padx=(4, 0))
+        self.thumb_only_btn = ttk.Button(actions, text="썸네일만 만들기",
+                                         command=lambda: self.start(thumbnail_only=True))
+        self.thumb_only_btn.grid(row=0, column=4, padx=(12, 0))
+        self.thumb_btn = ttk.Button(actions, text="썸네일 보기", state="disabled",
+                                    command=lambda: self.last_thumbnail and open_path(self.last_thumbnail))
+        self.thumb_btn.grid(row=0, column=5, padx=(4, 0))
 
         # 진행 기록
         log = ttk.LabelFrame(self, text="진행 상황", padding=4)
@@ -382,7 +398,7 @@ class App(ttk.Frame):
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    def start(self) -> None:
+    def start(self, thumbnail_only: bool = False) -> None:
         if self.worker and self.worker.is_alive():
             return
         base = self.script_path.parent if self.script_path else Path.cwd()
@@ -413,6 +429,8 @@ class App(ttk.Frame):
                 transition=next(k for k, (_, label) in TRANSITIONS.items()
                                 if label == self.transition.get()),
                 transition_duration=float(self.transition_seconds.get()),
+                thumbnail=self.thumb_on.get() or thumbnail_only,
+                thumbnail_text=self.thumb_text.get().strip() or None,
             )
         except (tk.TclError, ValueError):
             messagebox.showerror("설정 오류", "자막·제목 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
@@ -421,21 +439,34 @@ class App(ttk.Frame):
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
-        self.progress.configure(maximum=len(scenes) * 2 + 4, value=0)
-        self.make_btn.configure(state="disabled")
-        self.play_btn.configure(state="disabled")
-        self.folder_btn.configure(state="disabled")
-        self.status.set(f"장면 {len(scenes)}개로 영상을 만드는 중…")
+        steps = 1 if thumbnail_only else len(scenes) * 2 + 4 + (1 if options.thumbnail else 0)
+        self.progress.configure(maximum=steps, value=0)
+        for btn in (self.make_btn, self.thumb_only_btn, self.play_btn, self.folder_btn, self.thumb_btn):
+            btn.configure(state="disabled")
+        self.status.set("썸네일을 만드는 중…" if thumbnail_only
+                        else f"장면 {len(scenes)}개로 영상을 만드는 중…")
 
         def work():
+            log = lambda m: self.messages.put(("log", m))
             try:
-                result = make_video(scenes, output, options, log=lambda m: self.messages.put(("log", m)))
-                self.messages.put(("done", result))
+                if thumbnail_only:
+                    log("썸네일 만드는 중")
+                    self.messages.put(("thumb", make_thumbnail(scenes, output, options)))
+                else:
+                    self.messages.put(("done", make_video(scenes, output, options, log=log)))
             except Exception as exc:  # 어떤 오류든 화면에 보여 줍니다
                 self.messages.put(("error", exc))
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def _finish(self) -> None:
+        self.progress.configure(value=self.progress["maximum"])
+        for btn in (self.make_btn, self.thumb_only_btn):
+            btn.configure(state="normal")
+        for btn, path in ((self.play_btn, self.last_output), (self.folder_btn, self.last_output),
+                          (self.thumb_btn, self.last_thumbnail)):
+            btn.configure(state="normal" if path and path.exists() else "disabled")
 
     def _poll(self) -> None:
         try:
@@ -446,16 +477,20 @@ class App(ttk.Frame):
                     self.progress.step(1)
                 elif kind == "done":
                     self.last_output = Path(payload)
-                    self.progress.configure(value=self.progress["maximum"])
-                    self.make_btn.configure(state="normal")
-                    self.play_btn.configure(state="normal")
-                    self.folder_btn.configure(state="normal")
+                    thumb = thumbnail_path(self.last_output)
+                    self.last_thumbnail = thumb if thumb.exists() else self.last_thumbnail
+                    self._finish()
                     self.status.set(f"완료! {self.last_output}")
+                elif kind == "thumb":
+                    self.last_thumbnail = Path(payload)
+                    self._write_log(f"썸네일 완료: {self.last_thumbnail}")
+                    self._finish()
+                    self.status.set(f"썸네일 완료! {self.last_thumbnail}")
                 else:
                     self._write_log(f"오류: {payload}")
-                    self.make_btn.configure(state="normal")
+                    self._finish()
                     self.status.set("실패했습니다. 진행 상황의 오류 내용을 확인하세요.")
-                    messagebox.showerror("영상 만들기 실패", str(payload))
+                    messagebox.showerror("만들기 실패", str(payload))
         except queue.Empty:
             pass
         self.after(100, self._poll)

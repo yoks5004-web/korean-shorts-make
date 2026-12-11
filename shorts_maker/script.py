@@ -13,6 +13,7 @@
 
 [title: 위쪽 제목 | 두 줄도 됩니다] 줄은 그 장면부터 영상 위쪽에 고정할 제목을 정합니다.
 [title:] 처럼 비워 두면 그 장면부터 제목을 숨깁니다.
+[thumbnail: 썸네일 문구] 줄이 있는 장면의 배경으로 썸네일을 만듭니다. (문구는 비워도 됨)
 
 미디어 경로는 대본 파일이 있는 폴더 기준 상대 경로입니다.
 """
@@ -23,7 +24,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-_DIRECTIVE = re.compile(r"^\[(image|video|color|title)\s*:\s*(.*?)\s*\]$", re.IGNORECASE)
+_DIRECTIVE = re.compile(r"^\[(image|video|color|title|thumbnail)\s*:\s*(.*?)\s*\]$", re.IGNORECASE)
 TITLE_LINE_BREAK = "|"
 
 
@@ -34,6 +35,7 @@ class Scene:
     media: str = "#1e1e2e"     # 파일 경로 또는 색상
     caption: str = ""          # 자막용 대사 (*강조* 표시 포함)
     title: str | None = None   # 이 장면 동안 위쪽에 고정할 제목 (| 는 줄바꿈, *강조* 가능)
+    thumbnail: str | None = None  # 썸네일로 쓸 장면이면 썸네일 문구 ("" = 문구는 자동)
 
     def __post_init__(self):
         if not self.caption:
@@ -61,6 +63,7 @@ def parse_script(source: str, base_dir: Path | None = None, title: str | None = 
     """
     base_dir = base_dir or Path.cwd()
     current_title = _check_title(title or "")
+    pending_thumbnail: str | None = None
     scenes: list[Scene] = []
     blocks = re.split(r"\n\s*\n", source.replace("\r\n", "\n"))
     for block in blocks:
@@ -76,6 +79,9 @@ def parse_script(source: str, base_dir: Path | None = None, title: str | None = 
                 kind, value = m.group(1).lower(), m.group(2)
                 if kind == "title":
                     current_title = _check_title(value)
+                    continue
+                if kind == "thumbnail":
+                    pending_thumbnail = _check_title(value) or ""
                     continue
                 if not value:
                     raise ScriptError(f"[{kind}: ] 에 값이 없습니다.")
@@ -93,7 +99,8 @@ def parse_script(source: str, base_dir: Path | None = None, title: str | None = 
         text = " ".join(caption.replace("*", "").split())
         if text:
             scenes.append(Scene(text=text, media_type=media_type, media=media, caption=caption,
-                                title=current_title))
+                                title=current_title, thumbnail=pending_thumbnail))
+            pending_thumbnail = None
         elif caption:
             raise ScriptError(f"강조 표시만 있고 대사가 없는 장면이 있습니다: {caption[:40]}")
         elif has_media and media_type != "color":
