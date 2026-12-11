@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -31,6 +32,7 @@ AUDIO_TYPES = [("오디오", "*.mp3 *.wav *.m4a *.ogg *.aac"), ("모든 파일",
 SCRIPT_TYPES = [("대본", "*.txt"), ("모든 파일", "*.*")]
 
 PLACEHOLDER = """# 빈 줄로 장면을 나눕니다. 위 버튼으로 사진·영상을 넣을 수 있어요.
+# 말을 선택하고 [★ 강조 표시]를 누르면 자막에서 강조 색으로 보입니다.
 
 여기에 첫 번째 장면 대사를 쓰세요.
 
@@ -69,6 +71,10 @@ class App(ttk.Frame):
         self.font_name = tk.StringVar(value=default_font())
         self.font_size = tk.IntVar(value=84)
         self.caption_chars = tk.IntVar(value=16)
+        self.text_color = tk.StringVar(value="#FFFFFF")
+        self.highlight_color = tk.StringVar(value="#FFD400")
+        self.active_color = tk.StringVar(value="#4DE8FF")
+        self.active_on = tk.BooleanVar(value=False)
         self.bgm = tk.StringVar()
         self.bgm_volume = tk.IntVar(value=12)
         self.transition = tk.StringVar(value=TRANSITIONS["fade"][1])
@@ -94,6 +100,7 @@ class App(ttk.Frame):
             ("열기", self.open_script), ("저장", self.save_script),
             ("사진 넣기", self.insert_image), ("영상 넣기", self.insert_video),
             ("배경색 넣기", self.insert_color), ("새 장면", self.new_scene),
+            ("★ 강조 표시", self.mark_emphasis),
         ]:
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
 
@@ -112,6 +119,7 @@ class App(ttk.Frame):
         self.text.insert("1.0", PLACEHOLDER)
         self.text.tag_configure("directive", foreground="#2563eb")
         self.text.tag_configure("comment", foreground="#8a8a8a")
+        self.text.tag_configure("emphasis", background="#fff3b0")
         self.text.bind("<<Modified>>", self._on_modified)
         self._highlight()
 
@@ -141,6 +149,14 @@ class App(ttk.Frame):
         ttk.Label(sub, text="줄당 글자").grid(row=1, column=2, sticky="e", pady=(6, 0), padx=(8, 4))
         ttk.Spinbox(sub, from_=6, to=30, textvariable=self.caption_chars,
                     width=4).grid(row=1, column=3, sticky="e", pady=(6, 0))
+        colors = ttk.Frame(sub)
+        colors.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(6, 0))
+        ttk.Label(colors, text="글자").pack(side="left")
+        self._swatch(colors, self.text_color, "자막 글자 색").pack(side="left", padx=(2, 8))
+        ttk.Label(colors, text="강조").pack(side="left")
+        self._swatch(colors, self.highlight_color, "*강조* 색").pack(side="left", padx=(2, 8))
+        ttk.Checkbutton(colors, text="말하는 단어", variable=self.active_on).pack(side="left")
+        self._swatch(colors, self.active_color, "말하는 단어 색").pack(side="left", padx=(2, 0))
 
         music = ttk.LabelFrame(side, text="배경음악 (선택)", padding=(8, 4))
         music.grid(row=2, column=0, sticky="ew")
@@ -205,6 +221,19 @@ class App(ttk.Frame):
         update()
         return frame
 
+    def _swatch(self, parent, var: tk.StringVar, title: str) -> tk.Label:
+        """누르면 색을 고를 수 있는 작은 색 상자."""
+        box = tk.Label(parent, width=2, bg=var.get(), relief="solid", borderwidth=1, cursor="hand2")
+
+        def pick(_event=None):
+            color = colorchooser.askcolor(title=title, color=var.get())[1]
+            if color:
+                var.set(color.upper())
+
+        box.bind("<Button-1>", pick)
+        var.trace_add("write", lambda *_: box.configure(bg=var.get()))
+        return box
+
     def _korean_fonts(self) -> list[str]:
         keys = ("gothic", "고딕", "nanum", "나눔", "noto sans cjk", "noto sans kr", "malgun",
                 "맑은", "apple sd", "gulim", "굴림", "dotum", "돋움", "batang", "바탕", "pretendard")
@@ -219,7 +248,7 @@ class App(ttk.Frame):
             self.text.edit_modified(False)
 
     def _highlight(self) -> None:
-        for tag in ("directive", "comment"):
+        for tag in ("directive", "comment", "emphasis"):
             self.text.tag_remove(tag, "1.0", "end")
         lines = self.text.get("1.0", "end-1c").split("\n")
         for i, line in enumerate(lines, 1):
@@ -228,6 +257,9 @@ class App(ttk.Frame):
                 self.text.tag_add("comment", f"{i}.0", f"{i}.end")
             elif s.startswith("[") and s.endswith("]"):
                 self.text.tag_add("directive", f"{i}.0", f"{i}.end")
+            else:
+                for m in re.finditer(r"\*[^*]+\*", line):
+                    self.text.tag_add("emphasis", f"{i}.{m.start()}", f"{i}.{m.end()}")
 
     def _insert_scene(self, directive: str) -> None:
         """커서가 있는 장면 위에 배경 지정 줄을 넣습니다. 이미 있으면 바꿉니다."""
@@ -243,6 +275,24 @@ class App(ttk.Frame):
             self.text.insert(f"{start}.0", directive)
         else:
             self.text.insert(f"{start}.0", f"{directive}\n")
+        self._highlight()
+        self.text.focus_set()
+
+    def mark_emphasis(self) -> None:
+        """선택한 글자를 *별표*로 감싸 자막에서 강조 색으로 보이게 합니다. 다시 누르면 풉니다."""
+        try:
+            start, end = self.text.index("sel.first"), self.text.index("sel.last")
+        except tk.TclError:
+            messagebox.showinfo("강조 표시", "강조할 말을 마우스로 먼저 선택하세요.")
+            return
+        selected = self.text.get(start, end)
+        if len(selected) >= 2 and selected.startswith("*") and selected.endswith("*"):
+            replacement = selected[1:-1]
+        else:
+            replacement = f"*{selected.strip('*')}*"
+        self.text.delete(start, end)
+        self.text.insert(start, replacement)
+        self.text.tag_add("sel", start, f"{start}+{len(replacement)}c")
         self._highlight()
         self.text.focus_set()
 
@@ -334,6 +384,8 @@ class App(ttk.Frame):
                 tts_engine=engine, voice=voice, rate=f"{self.rate.get():+d}%",
                 font=self.font_name.get() or default_font(), font_size=int(self.font_size.get()),
                 max_caption_chars=int(self.caption_chars.get()),
+                text_color=self.text_color.get(), highlight_color=self.highlight_color.get(),
+                active_color=self.active_color.get() if self.active_on.get() else None,
                 bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
                 transition=next(k for k, (_, label) in TRANSITIONS.items()
                                 if label == self.transition.get()),

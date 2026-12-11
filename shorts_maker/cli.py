@@ -28,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--font-size", type=int, default=84, help="자막 글자 크기")
     p.add_argument("--fonts-dir", help="글꼴 파일(.ttf/.otf)이 있는 폴더")
     p.add_argument("--caption-chars", type=int, default=16, help="자막 한 줄 최대 글자 수")
+    p.add_argument("--text-color", default="#FFFFFF", help="자막 글자 색 (#RRGGBB)")
+    p.add_argument("--highlight-color", default="#FFD400",
+                   help="대본에서 *별표*로 감싼 말의 강조 색 (#RRGGBB)")
+    p.add_argument("--active-color", nargs="?", const="#4DE8FF", default=None,
+                   help="지금 말하는 단어를 이 색으로 표시 (색 생략 시 하늘색 #4DE8FF)")
     p.add_argument("--bgm", help="배경음악 파일 (mp3/wav 등)")
     p.add_argument("--bgm-volume", type=float, default=0.12, help="배경음악 음량 (0~1)")
     p.add_argument("--transition", choices=list(TRANSITIONS), default="fade",
@@ -45,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         options = Options(
             tts_engine=a.tts, voice=a.voice, rate=a.rate, font=a.font,
             font_size=a.font_size, fonts_dir=a.fonts_dir,
-            max_caption_chars=a.caption_chars, bgm=a.bgm, bgm_volume=a.bgm_volume,
+            max_caption_chars=a.caption_chars, text_color=a.text_color,
+            highlight_color=a.highlight_color, active_color=a.active_color,
+            bgm=a.bgm, bgm_volume=a.bgm_volume,
             transition=a.transition, transition_duration=a.transition_duration,
             keep_temp=a.keep_temp,
         )
