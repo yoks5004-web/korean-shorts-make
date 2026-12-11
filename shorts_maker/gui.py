@@ -17,6 +17,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
 
 from .render import TRANSITIONS, Options, make_thumbnail, make_video
+from .batch import collect_scripts, plan_outputs, run_batch, summary
 from .thumbnail import thumbnail_path
 from .script import _DIRECTIVE, ScriptError, parse_script
 
@@ -69,6 +70,7 @@ class App(ttk.Frame):
         self.worker: threading.Thread | None = None
         self.last_output: Path | None = None
         self.last_thumbnail: Path | None = None
+        self.batch_running = False
 
         self.voice = tk.StringVar(value=next(iter(VOICES)))
         self.rate = tk.IntVar(value=0)
@@ -113,6 +115,8 @@ class App(ttk.Frame):
             ("★ 강조 표시", self.mark_emphasis),
         ]:
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
+        self.batch_btn = ttk.Button(bar, text="여러 대본 만들기…", command=self.start_batch)
+        self.batch_btn.pack(side="right")
 
         # 대본 편집기
         editor = ttk.LabelFrame(self, text="대본", padding=4)
@@ -407,42 +411,15 @@ class App(ttk.Frame):
         except ScriptError as exc:
             messagebox.showerror("대본 오류", str(exc))
             return
-        if self.bgm.get() and not Path(self.bgm.get()).is_file():
-            messagebox.showerror("배경음악 오류", "배경음악 파일을 찾을 수 없습니다.")
-            return
         output = self.output.get().strip()
         if not output:
             messagebox.showerror("저장 위치", "저장할 파일 경로를 정해 주세요.")
             return
-
-        engine, voice = VOICES[self.voice.get()]
-        try:
-            options = Options(
-                tts_engine=engine, voice=voice, rate=f"{self.rate.get():+d}%",
-                font=self.font_name.get() or default_font(), font_size=int(self.font_size.get()),
-                max_caption_chars=int(self.caption_chars.get()),
-                text_color=self.text_color.get(), highlight_color=self.highlight_color.get(),
-                active_color=self.active_color.get() if self.active_on.get() else None,
-                title_size=int(self.title_size.get()), title_color=self.title_color.get(),
-                title_box=self.title_box.get(),
-                bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
-                transition=next(k for k, (_, label) in TRANSITIONS.items()
-                                if label == self.transition.get()),
-                transition_duration=float(self.transition_seconds.get()),
-                thumbnail=self.thumb_on.get() or thumbnail_only,
-                thumbnail_text=self.thumb_text.get().strip() or None,
-            )
-        except (tk.TclError, ValueError):
-            messagebox.showerror("설정 오류", "자막·제목 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
+        options = self._read_options(thumbnail_only)
+        if options is None:
             return
 
-        self.log.configure(state="normal")
-        self.log.delete("1.0", "end")
-        self.log.configure(state="disabled")
-        steps = 1 if thumbnail_only else len(scenes) * 2 + 4 + (1 if options.thumbnail else 0)
-        self.progress.configure(maximum=steps, value=0)
-        for btn in (self.make_btn, self.thumb_only_btn, self.play_btn, self.folder_btn, self.thumb_btn):
-            btn.configure(state="disabled")
+        self._begin(1 if thumbnail_only else len(scenes) * 2 + 4 + (1 if options.thumbnail else 0))
         self.status.set("썸네일을 만드는 중…" if thumbnail_only
                         else f"장면 {len(scenes)}개로 영상을 만드는 중…")
 
@@ -460,9 +437,92 @@ class App(ttk.Frame):
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
 
+    def _read_options(self, thumbnail_only: bool = False, batch: bool = False) -> Options | None:
+        """화면의 설정으로 Options를 만듭니다. 잘못된 값이 있으면 알리고 None."""
+        if self.bgm.get() and not Path(self.bgm.get()).is_file():
+            messagebox.showerror("배경음악 오류", "배경음악 파일을 찾을 수 없습니다.")
+            return None
+        engine, voice = VOICES[self.voice.get()]
+        try:
+            return Options(
+                tts_engine=engine, voice=voice, rate=f"{self.rate.get():+d}%",
+                font=self.font_name.get() or default_font(), font_size=int(self.font_size.get()),
+                max_caption_chars=int(self.caption_chars.get()),
+                text_color=self.text_color.get(), highlight_color=self.highlight_color.get(),
+                active_color=self.active_color.get() if self.active_on.get() else None,
+                title_size=int(self.title_size.get()), title_color=self.title_color.get(),
+                title_box=self.title_box.get(),
+                bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
+                transition=next(k for k, (_, label) in TRANSITIONS.items()
+                                if label == self.transition.get()),
+                transition_duration=float(self.transition_seconds.get()),
+                thumbnail=self.thumb_on.get() or thumbnail_only,
+                # 여러 대본일 때 썸네일 문구는 대본마다 [thumbnail:] → 제목 → 첫 문장으로
+                thumbnail_text=None if batch else (self.thumb_text.get().strip() or None),
+            )
+        except (tk.TclError, ValueError):
+            messagebox.showerror("설정 오류", "자막·제목 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
+            return None
+
+    def _begin(self, steps: int, batch: bool = False) -> None:
+        self.batch_running = batch
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+        self.progress.configure(maximum=steps, value=0)
+        for btn in (self.make_btn, self.thumb_only_btn, self.batch_btn,
+                    self.play_btn, self.folder_btn, self.thumb_btn):
+            btn.configure(state="disabled")
+
+    def start_batch(self) -> None:
+        """대본 파일 여러 개를 골라 지금 설정으로 차례대로 만듭니다."""
+        if self.worker and self.worker.is_alive():
+            return
+        files = filedialog.askopenfilenames(title="만들 대본 여러 개 선택 (Ctrl/Shift로 여러 개)",
+                                            filetypes=SCRIPT_TYPES)
+        if not files:
+            return
+        out_dir = filedialog.askdirectory(title="영상을 저장할 폴더",
+                                          initialdir=str(Path(self.output.get() or ".").parent))
+        if not out_dir:
+            return
+        options = self._read_options(batch=True)
+        if options is None:
+            return
+        scripts = collect_scripts(list(files))
+        outputs = plan_outputs(scripts, out_dir)
+        existing = sum(1 for o in outputs if o.exists())
+        message = (f"대본 {len(scripts)}개를 지금 설정으로 만듭니다.\n저장 폴더: {out_dir}\n\n"
+                   "제목과 썸네일 문구는 각 대본의 [title:], [thumbnail:]을 씁니다.\n"
+                   "(화면 위 '상단 제목', '썸네일 문구' 칸은 쓰지 않습니다)")
+        if not messagebox.askokcancel("여러 대본 만들기", message):
+            return
+        skip = False
+        if existing:
+            skip = messagebox.askyesno(
+                "이미 있는 영상", f"저장 폴더에 이미 만들어진 영상이 {existing}개 있습니다.\n"
+                                  "그 대본은 건너뛸까요?\n\n(아니요: 다시 만들어 덮어씁니다)")
+
+        self._begin(len(scripts), batch=True)
+        self.status.set(f"대본 {len(scripts)}개를 차례대로 만드는 중…")
+
+        def work():
+            try:
+                results = run_batch(
+                    scripts, out_dir, options, log=lambda m: self.messages.put(("log", m)),
+                    on_result=lambda i, r: self.messages.put(("batch_step", r)),
+                    skip_existing=skip)
+                self.messages.put(("batch_done", results))
+            except Exception as exc:
+                self.messages.put(("error", exc))
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
     def _finish(self) -> None:
         self.progress.configure(value=self.progress["maximum"])
-        for btn in (self.make_btn, self.thumb_only_btn):
+        self.batch_running = False
+        for btn in (self.make_btn, self.thumb_only_btn, self.batch_btn):
             btn.configure(state="normal")
         for btn, path in ((self.play_btn, self.last_output), (self.folder_btn, self.last_output),
                           (self.thumb_btn, self.last_thumbnail)):
@@ -474,7 +534,20 @@ class App(ttk.Frame):
                 kind, payload = self.messages.get_nowait()
                 if kind == "log":
                     self._write_log(payload)
+                    if not self.batch_running:
+                        self.progress.step(1)
+                elif kind == "batch_step":
                     self.progress.step(1)
+                    if payload.status in ("ok", "skipped") and payload.output.exists():
+                        self.last_output = payload.output
+                        thumb = thumbnail_path(payload.output)
+                        self.last_thumbnail = thumb if thumb.exists() else self.last_thumbnail
+                elif kind == "batch_done":
+                    self._finish()
+                    text = summary(payload)
+                    self.status.set(text.splitlines()[0])
+                    failed = any(r.status == "failed" for r in payload)
+                    (messagebox.showwarning if failed else messagebox.showinfo)("여러 대본 만들기 결과", text)
                 elif kind == "done":
                     self.last_output = Path(payload)
                     thumb = thumbnail_path(self.last_output)
