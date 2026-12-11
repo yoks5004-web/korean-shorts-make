@@ -7,7 +7,7 @@ import sys
 
 from . import __version__
 from .ffmpeg import FFmpegError
-from .render import Options, make_video
+from .render import TRANSITIONS, Options, make_video
 from .script import ScriptError, load_script
 from .tts import KOREAN_VOICES
 
@@ -30,6 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--caption-chars", type=int, default=16, help="자막 한 줄 최대 글자 수")
     p.add_argument("--bgm", help="배경음악 파일 (mp3/wav 등)")
     p.add_argument("--bgm-volume", type=float, default=0.12, help="배경음악 음량 (0~1)")
+    p.add_argument("--transition", choices=list(TRANSITIONS), default="fade",
+                   help="장면 전환 효과 (none: 없음, random: 장면마다 무작위)")
+    p.add_argument("--transition-duration", type=float, default=0.5, help="장면 전환 길이(초)")
     p.add_argument("--keep-temp", action="store_true", help="중간 파일 남기기 (디버깅용)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -43,10 +46,11 @@ def main(argv: list[str] | None = None) -> int:
             tts_engine=a.tts, voice=a.voice, rate=a.rate, font=a.font,
             font_size=a.font_size, fonts_dir=a.fonts_dir,
             max_caption_chars=a.caption_chars, bgm=a.bgm, bgm_volume=a.bgm_volume,
+            transition=a.transition, transition_duration=a.transition_duration,
             keep_temp=a.keep_temp,
         )
         make_video(scenes, a.output, options)
-    except (ScriptError, FFmpegError, RuntimeError, FileNotFoundError) as exc:
+    except (ScriptError, FFmpegError, RuntimeError, FileNotFoundError, ValueError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 1
     return 0
