@@ -39,3 +39,24 @@ def test_cues_cover_speech_time():
     assert cues[0].start == 2.0
     assert cues[-1].end == pytest.approx(6.0)
     assert all(a.end == pytest.approx(b.start) for a, b in zip(cues, cues[1:]))
+
+
+def test_timeline_centers_transitions_on_scene_boundaries():
+    from shorts_maker.render import FPS, plan_timeline
+
+    tl = plan_timeline([2.0, 3.0, 1.5], 0.5)
+    assert tl.scene_frames == [60, 90, 45]
+    assert tl.transition_frames == 16  # 0.5초 → 짝수 프레임으로 맞춤
+    assert tl.clip_frames == [68, 106, 53]
+    assert tl.offsets == [52 / FPS, 142 / FPS]
+    # xfade 결과 길이 = 클립 합 - 겹침 합 = 음성 전체 길이
+    assert sum(tl.clip_frames) - tl.transition_frames * 2 == sum(tl.scene_frames)
+    assert tl.total_seconds == 6.5
+
+
+def test_timeline_limits_transition_for_short_scenes_and_single_scene():
+    from shorts_maker.render import plan_timeline
+
+    assert plan_timeline([0.4, 3.0], 1.0).transition_frames == 6  # 가장 짧은 장면 12프레임의 절반
+    single = plan_timeline([2.0], 0.5)
+    assert (single.transition_frames, single.clip_frames, single.offsets) == (0, [60], [])

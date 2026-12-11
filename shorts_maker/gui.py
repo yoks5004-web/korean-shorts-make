@@ -15,7 +15,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
 
-from .render import Options, make_video
+from .render import TRANSITIONS, Options, make_video
 from .script import ScriptError, parse_script
 
 VOICES = {
@@ -71,6 +71,8 @@ class App(ttk.Frame):
         self.caption_chars = tk.IntVar(value=16)
         self.bgm = tk.StringVar()
         self.bgm_volume = tk.IntVar(value=12)
+        self.transition = tk.StringVar(value=TRANSITIONS["fade"][1])
+        self.transition_seconds = tk.DoubleVar(value=0.5)
         self.output = tk.StringVar(value=str(Path.cwd() / "output" / "shorts.mp4"))
         self.status = tk.StringVar(value="대본을 쓰고 [영상 만들기]를 누르세요.")
 
@@ -118,7 +120,7 @@ class App(ttk.Frame):
         side.grid(row=1, column=1, sticky="nsew")
         side.columnconfigure(0, weight=1)
 
-        voice = ttk.LabelFrame(side, text="음성", padding=8)
+        voice = ttk.LabelFrame(side, text="음성", padding=(8, 4))
         voice.grid(row=0, column=0, sticky="ew")
         voice.columnconfigure(1, weight=1)
         ttk.Label(voice, text="목소리").grid(row=0, column=0, sticky="w")
@@ -127,31 +129,42 @@ class App(ttk.Frame):
         ttk.Label(voice, text="속도").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self._scale(voice, self.rate, -50, 50, "%+d%%").grid(row=1, column=1, sticky="ew", pady=(6, 0))
 
-        sub = ttk.LabelFrame(side, text="자막", padding=8)
-        sub.grid(row=1, column=0, sticky="ew", pady=8)
+        sub = ttk.LabelFrame(side, text="자막", padding=(8, 4))
+        sub.grid(row=1, column=0, sticky="ew", pady=6)
         sub.columnconfigure(1, weight=1)
         ttk.Label(sub, text="글꼴").grid(row=0, column=0, sticky="w")
         ttk.Combobox(sub, textvariable=self.font_name, values=self._korean_fonts(),
-                     width=16).grid(row=0, column=1, sticky="ew")
+                     width=16).grid(row=0, column=1, columnspan=3, sticky="ew")
         ttk.Label(sub, text="크기").grid(row=1, column=0, sticky="w", pady=(6, 0))
         ttk.Spinbox(sub, from_=40, to=160, increment=4, textvariable=self.font_size,
-                    width=6).grid(row=1, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(sub, text="한 줄 글자 수").grid(row=2, column=0, sticky="w", pady=(6, 0))
+                    width=5).grid(row=1, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(sub, text="줄당 글자").grid(row=1, column=2, sticky="e", pady=(6, 0), padx=(8, 4))
         ttk.Spinbox(sub, from_=6, to=30, textvariable=self.caption_chars,
-                    width=6).grid(row=2, column=1, sticky="w", pady=(6, 0))
+                    width=4).grid(row=1, column=3, sticky="e", pady=(6, 0))
 
-        music = ttk.LabelFrame(side, text="배경음악 (선택)", padding=8)
+        music = ttk.LabelFrame(side, text="배경음악 (선택)", padding=(8, 4))
         music.grid(row=2, column=0, sticky="ew")
         music.columnconfigure(0, weight=1)
         ttk.Entry(music, textvariable=self.bgm).grid(row=0, column=0, sticky="ew")
         ttk.Button(music, text="찾기", width=5, command=self.pick_bgm).grid(row=0, column=1, padx=(4, 0))
         ttk.Button(music, text="빼기", width=5, command=lambda: self.bgm.set("")).grid(row=0, column=2, padx=(4, 0))
-        ttk.Label(music, text="음량").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self._scale(music, self.bgm_volume, 0, 100, "%d%%").grid(
-            row=2, column=0, columnspan=3, sticky="ew")
+        volume = ttk.Frame(music)
+        volume.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        volume.columnconfigure(1, weight=1)
+        ttk.Label(volume, text="음량").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self._scale(volume, self.bgm_volume, 0, 100, "%d%%").grid(row=0, column=1, sticky="ew")
 
-        out = ttk.LabelFrame(side, text="저장 위치", padding=8)
-        out.grid(row=3, column=0, sticky="ew", pady=8)
+        trans = ttk.LabelFrame(side, text="장면 전환", padding=(8, 4))
+        trans.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        trans.columnconfigure(0, weight=1)
+        ttk.Combobox(trans, textvariable=self.transition, state="readonly", width=16,
+                     values=[label for _, label in TRANSITIONS.values()]).grid(row=0, column=0, sticky="ew")
+        ttk.Spinbox(trans, from_=0.2, to=1.5, increment=0.1, format="%.1f", width=4,
+                    textvariable=self.transition_seconds).grid(row=0, column=1, padx=(4, 0))
+        ttk.Label(trans, text="초").grid(row=0, column=2, padx=(2, 0))
+
+        out = ttk.LabelFrame(side, text="저장 위치", padding=(8, 4))
+        out.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         out.columnconfigure(0, weight=1)
         ttk.Entry(out, textvariable=self.output).grid(row=0, column=0, sticky="ew")
         ttk.Button(out, text="변경", width=5, command=self.pick_output).grid(row=0, column=1, padx=(4, 0))
@@ -322,9 +335,12 @@ class App(ttk.Frame):
                 font=self.font_name.get() or default_font(), font_size=int(self.font_size.get()),
                 max_caption_chars=int(self.caption_chars.get()),
                 bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
+                transition=next(k for k, (_, label) in TRANSITIONS.items()
+                                if label == self.transition.get()),
+                transition_duration=float(self.transition_seconds.get()),
             )
         except (tk.TclError, ValueError):
-            messagebox.showerror("설정 오류", "자막 크기와 글자 수는 숫자로 입력해 주세요.")
+            messagebox.showerror("설정 오류", "자막 크기, 글자 수, 전환 길이는 숫자로 입력해 주세요.")
             return
 
         self.log.configure(state="normal")

@@ -1,7 +1,14 @@
-"""장면별 영상 생성 → 이어 붙이기 → 자막·배경음악 입혀 MP4 출력."""
+"""장면별 영상 생성 → 장면 전환 효과로 잇기 → 자막·배경음악 입혀 MP4 출력.
+
+음성과 화면을 따로 처리합니다. 음성은 장면 순서대로 빈틈없이 이어 붙이고,
+화면은 장면 경계를 중심으로 앞뒤 장면이 겹치도록 조금씩 길게 만든 뒤
+ffmpeg의 xfade 필터로 전환 효과를 넣습니다. 그래서 전환 효과를 넣어도
+대사가 잘리거나 겹치지 않고, 자막 시간도 그대로 맞습니다.
+"""
 
 from __future__ import annotations
 
+import random
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -11,6 +18,23 @@ from . import ffmpeg, subtitles, tts
 from .script import Scene
 
 FPS = 30
+
+# 이름: (ffmpeg xfade 효과 이름, 화면에 보일 한국어 이름)
+TRANSITIONS: dict[str, tuple[str, str]] = {
+    "none": ("", "없음 (바로 넘김)"),
+    "fade": ("fade", "부드럽게 겹치기"),
+    "fadeblack": ("fadeblack", "검은 화면 거쳐 가기"),
+    "fadewhite": ("fadewhite", "흰 화면 거쳐 가기"),
+    "dissolve": ("dissolve", "점점이 바뀌기"),
+    "slideleft": ("slideleft", "왼쪽으로 밀기"),
+    "slideup": ("slideup", "위로 밀기"),
+    "wipeleft": ("wipeleft", "왼쪽으로 닦아내기"),
+    "smoothleft": ("smoothleft", "부드럽게 밀기"),
+    "circleopen": ("circleopen", "원형으로 열기"),
+    "zoomin": ("zoomin", "확대하며 바뀌기"),
+    "radial": ("radial", "시계 방향 돌리기"),
+    "random": ("", "무작위"),
+}
 
 
 @dataclass
@@ -27,19 +51,56 @@ class Options:
     max_caption_chars: int = 16
     bgm: str | None = None
     bgm_volume: float = 0.12
+    transition: str = "fade"
+    transition_duration: float = 0.5
     keep_temp: bool = False
 
 
-def _encode_args() -> list[str]:
-    return [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-        "-r", str(FPS), "-c:a", "aac", "-b:a", "192k", "-ar", str(tts.SAMPLE_RATE), "-ac", "2",
-    ]
+@dataclass
+class Timeline:
+    scene_frames: list[int]    # 장면별 음성 구간 길이(프레임)
+    clip_frames: list[int]     # 장면별 화면 클립 길이(프레임, 전환 겹침 포함)
+    offsets: list[float]       # 전환 시작 시각(초), 장면 경계 수만큼
+    transition_frames: int     # 실제 적용된 전환 길이(프레임, 0이면 전환 없음)
+
+    @property
+    def total_seconds(self) -> float:
+        return sum(self.scene_frames) / FPS
 
 
-def _render_scene(scene: Scene, audio: Path, seconds: float, out: Path, o: Options) -> None:
+def plan_timeline(scene_seconds: list[float], transition_seconds: float) -> Timeline:
+    """장면 길이와 전환 길이로 화면 클립 길이와 전환 시작 시각을 계산합니다.
+
+    전환은 장면 경계를 가운데에 두고 앞뒤로 절반씩 걸칩니다. 그래서 장면 i의 클립은
+    앞쪽 경계에서 절반, 뒤쪽 경계에서 절반만큼 길어집니다. 전체 길이는 음성 길이와 같습니다.
+    """
+    frames = [max(1, round(s * FPS)) for s in scene_seconds]
+    n = len(frames)
+    # 전환 길이는 짝수 프레임으로 맞추고, 가장 짧은 장면의 절반을 넘지 않게 합니다.
+    d = 2 * round(transition_seconds * FPS / 2) if n > 1 else 0
+    if n > 1:
+        d = max(0, min(d, (min(frames) // 2) // 2 * 2))
+    half = d // 2
+
+    clips = []
+    for i, f in enumerate(frames):
+        extra = (half if i > 0 else 0) + (half if i < n - 1 else 0)
+        clips.append(f + extra)
+
+    offsets, boundary = [], 0
+    for f in frames[:-1]:
+        boundary += f
+        offsets.append((boundary - half) / FPS)
+    return Timeline(frames, clips, offsets, d)
+
+
+def _video_args() -> list[str]:
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-r", str(FPS)]
+
+
+def _render_scene_video(scene: Scene, frames: int, out: Path, o: Options) -> None:
     w, h = o.width, o.height
-    frames = max(1, round(seconds * FPS))
     fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
 
     if scene.media_type == "image":
@@ -57,13 +118,45 @@ def _render_scene(scene: Scene, audio: Path, seconds: float, out: Path, o: Optio
         vf = "setsar=1"
         inputs = ["-f", "lavfi", "-i", f"color=c={scene.media}:s={w}x{h}:r={FPS}"]
 
-    ffmpeg.run([
-        *inputs, "-i", str(audio),
-        "-map", "0:v", "-map", "1:a",
-        "-vf", vf, "-af", "apad",
-        "-frames:v", str(frames), "-t", f"{seconds:.3f}",
-        *_encode_args(), str(out),
-    ])
+    ffmpeg.run([*inputs, "-map", "0:v", "-vf", vf, "-frames:v", str(frames), "-an",
+                *_video_args(), str(out)])
+
+
+def _pad_audio(src: Path, frames: int, out: Path) -> None:
+    ffmpeg.run(["-i", str(src), "-af", "apad", "-t", f"{frames / FPS:.6f}",
+                "-ar", str(tts.SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(out)])
+
+
+def _pick_effects(name: str, count: int) -> list[str]:
+    if name == "random":
+        pool = [fx for key, (fx, _) in TRANSITIONS.items() if fx]
+        return [random.choice(pool) for _ in range(count)]
+    if name not in TRANSITIONS:
+        raise ValueError(f"알 수 없는 전환 효과: {name}")
+    return [TRANSITIONS[name][0]] * count
+
+
+def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Path) -> Path:
+    out = work / "video.mp4"
+    if transition == "none" or timeline.transition_frames == 0:
+        (work / "video_list.txt").write_text(
+            "".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
+        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", "video_list.txt", "-c", "copy", out.name],
+                   cwd=str(work))
+        return out
+
+    effects = _pick_effects(transition, len(clips) - 1)
+    d = timeline.transition_frames / FPS
+    parts = [f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[v{i}]" for i in range(len(clips))]
+    prev = "v0"
+    for i, (fx, offset) in enumerate(zip(effects, timeline.offsets), 1):
+        label = f"x{i}"
+        parts.append(f"[{prev}][v{i}]xfade=transition={fx}:duration={d:.6f}:offset={offset:.6f}[{label}]")
+        prev = label
+    inputs = [arg for c in clips for arg in ("-i", c.name)]
+    ffmpeg.run([*inputs, "-filter_complex", ";".join(parts), "-map", f"[{prev}]",
+                *_video_args(), out.name], cwd=str(work))
+    return out
 
 
 def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None,
@@ -75,27 +168,40 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
 
     work = Path(tempfile.mkdtemp(prefix="shorts_"))
     try:
-        cues: list[subtitles.Cue] = []
-        clips: list[Path] = []
-        t = 0.0
+        n = len(scenes)
+        speech: list[float] = []
         for i, scene in enumerate(scenes, 1):
-            log(f"[{i}/{len(scenes)}] 음성 생성: {scene.text[:30]}")
-            wav = work / f"scene{i:03d}.wav"
-            speech = tts.synthesize(scene.text, wav, o.tts_engine, o.voice, o.rate)
-            seconds = speech + o.scene_padding
+            log(f"[{i}/{n}] 음성 생성: {scene.text[:30]}")
+            speech.append(tts.synthesize(scene.text, work / f"voice{i:03d}.wav",
+                                         o.tts_engine, o.voice, o.rate))
 
-            log(f"[{i}/{len(scenes)}] 장면 렌더링 ({scene.media_type}, {seconds:.1f}초)")
+        duration = o.transition_duration if o.transition != "none" else 0.0
+        timeline = plan_timeline([s + o.scene_padding for s in speech], duration)
+
+        cues: list[subtitles.Cue] = []
+        audio_parts: list[Path] = []
+        clips: list[Path] = []
+        start = 0.0
+        for i, scene in enumerate(scenes, 1):
+            frames = timeline.scene_frames[i - 1]
+            log(f"[{i}/{n}] 장면 렌더링 ({scene.media_type}, {frames / FPS:.1f}초)")
             clip = work / f"scene{i:03d}.mp4"
-            _render_scene(scene, wav, seconds, clip, o)
+            _render_scene_video(scene, timeline.clip_frames[i - 1], clip, o)
             clips.append(clip)
 
-            cues += subtitles.make_cues(scene.text, t, speech, o.max_caption_chars)
-            t += ffmpeg.duration(str(clip))
+            padded = work / f"audio{i:03d}.wav"
+            _pad_audio(work / f"voice{i:03d}.wav", frames, padded)
+            audio_parts.append(padded)
 
-        log("장면 합치는 중")
-        (work / "list.txt").write_text(
-            "".join(f"file '{c.name}'\n" for c in clips), encoding="utf-8")
-        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "joined.mp4"],
+            cues += subtitles.make_cues(scene.text, start, speech[i - 1], o.max_caption_chars)
+            start += frames / FPS
+
+        label = TRANSITIONS.get(o.transition, ("", o.transition))[1]
+        log(f"장면 잇는 중 (전환: {label})")
+        video = _join_video(clips, timeline, o.transition, work)
+        (work / "audio_list.txt").write_text(
+            "".join(f"file '{a.name}'\n" for a in audio_parts), encoding="utf-8")
+        ffmpeg.run(["-f", "concat", "-safe", "0", "-i", "audio_list.txt", "-c", "copy", "audio.wav"],
                    cwd=str(work))
 
         log("자막 입히는 중")
@@ -107,25 +213,27 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
         if o.fonts_dir:
             sub_filter += f":fontsdir={ffmpeg.escape_filter_value(str(Path(o.fonts_dir).resolve()))}"
 
-        args = ["-i", "joined.mp4"]
+        args = ["-i", video.name, "-i", "audio.wav"]
         if o.bgm:
             args += ["-stream_loop", "-1", "-i", str(Path(o.bgm).resolve())]
             graph = (
                 f"[0:v]{sub_filter}[v];"
-                f"[1:a]volume={o.bgm_volume}[b];"
-                "[0:a][b]amix=inputs=2:duration=first:normalize=0[a]"
+                f"[2:a]volume={o.bgm_volume}[b];"
+                "[1:a][b]amix=inputs=2:duration=first:normalize=0[a]"
             )
             args += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
         else:
-            args += ["-vf", sub_filter, "-map", "0:v", "-map", "0:a"]
+            args += ["-vf", sub_filter, "-map", "0:v", "-map", "1:a"]
         args += [
             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(output),
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            "-t", f"{timeline.total_seconds:.3f}", str(output),
         ]
         ffmpeg.run(args, cwd=str(work))
 
-        log(f"완료: {output} ({ffmpeg.duration(str(output)):.1f}초), 자막 파일: {srt}")
-        if ffmpeg.duration(str(output)) > 60:
+        total = ffmpeg.duration(str(output))
+        log(f"완료: {output} ({total:.1f}초), 자막 파일: {srt}")
+        if total > 60:
             log("주의: 60초를 넘으면 쇼츠로 분류되지 않을 수 있습니다.")
         return output
     finally:
