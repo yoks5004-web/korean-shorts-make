@@ -346,7 +346,7 @@ class App(ttk.Frame):
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
-        self.progress.configure(maximum=len(scenes) * 2 + 3, value=0)
+        self.progress.configure(maximum=len(scenes) * 2 + 4, value=0)
         self.make_btn.configure(state="disabled")
         self.play_btn.configure(state="disabled")
         self.folder_btn.configure(state="disabled")

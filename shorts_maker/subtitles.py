@@ -1,4 +1,7 @@
-"""자동 자막: 대사를 짧은 조각으로 나누고, 음성 길이에 비례해 시간을 배분합니다.
+"""자동 자막: 대사를 짧은 조각으로 나누고 시간을 정합니다.
+
+- 음성의 단어별 시간 정보가 있으면(edge TTS) 각 조각이 실제로 소리 나는 시각에 맞춥니다.
+- 없으면(silent 등) 음성 길이를 글자 수 비율로 나눠 추정합니다.
 
 결과는 영상에 입히는 ASS 파일과, 유튜브 업로드용 SRT 파일 두 가지입니다.
 """
@@ -8,6 +11,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from .align import WordTiming, char_times, normalize
 
 
 @dataclass
@@ -39,15 +44,42 @@ def _weight(chunk: str) -> int:
     return max(1, len(re.sub(r"\s", "", chunk)))
 
 
-def make_cues(text: str, start: float, speech_seconds: float, max_chars: int = 16) -> list[Cue]:
+def make_cues(text: str, start: float, speech_seconds: float, max_chars: int = 16,
+              words: list[WordTiming] | None = None) -> list[Cue]:
+    """장면 하나의 자막 조각들. start는 장면 시작 시각, words는 장면 안에서의 단어 시간."""
     chunks = split_text(text, max_chars)
+    if not chunks:
+        return []
+    if words:
+        starts = _timed_starts(text, chunks, speech_seconds, words)
+    else:
+        starts = _estimated_starts(chunks, speech_seconds)
+    ends = starts[1:] + [speech_seconds]
+    return [Cue(start + a, start + b, chunk) for chunk, a, b in zip(chunks, starts, ends)]
+
+
+def _estimated_starts(chunks: list[str], speech_seconds: float) -> list[float]:
     total = sum(_weight(c) for c in chunks)
-    cues, t = [], start
+    starts, t = [], 0.0
     for chunk in chunks:
-        length = speech_seconds * _weight(chunk) / total
-        cues.append(Cue(t, t + length, chunk))
-        t += length
-    return cues
+        starts.append(t)
+        t += speech_seconds * _weight(chunk) / total
+    return starts
+
+
+def _timed_starts(text: str, chunks: list[str], speech_seconds: float,
+                  words: list[WordTiming]) -> list[float]:
+    times = char_times(text, words, speech_seconds)
+    starts, idx = [], 0
+    for i, chunk in enumerate(chunks):
+        if i == 0:
+            starts.append(0.0)  # 장면이 시작되면 첫 자막을 바로 보여 줍니다
+        else:
+            starts.append(times[idx] if idx < len(times) else speech_seconds)
+        idx += len(normalize(chunk))
+    for i in range(1, len(starts)):
+        starts[i] = min(max(starts[i], starts[i - 1]), speech_seconds)
+    return starts
 
 
 def _ass_time(t: float) -> str:
