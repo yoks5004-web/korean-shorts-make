@@ -60,3 +60,12 @@ def test_timeline_limits_transition_for_short_scenes_and_single_scene():
     assert plan_timeline([0.4, 3.0], 1.0).transition_frames == 6  # 가장 짧은 장면 12프레임의 절반
     single = plan_timeline([2.0], 0.5)
     assert (single.transition_frames, single.clip_frames, single.offsets) == (0, [60], [])
+
+
+def test_length_warning_uses_three_minute_shorts_limit():
+    from shorts_maker.render import SHORTS_MAX_SECONDS, length_warning
+
+    assert SHORTS_MAX_SECONDS == 180
+    assert length_warning(60.4) is None      # 1분 넘어도 3분 안이면 경고 없음
+    assert length_warning(180.0) is None
+    assert "3분" in length_warning(181.0)

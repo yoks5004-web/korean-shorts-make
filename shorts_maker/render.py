@@ -18,6 +18,7 @@ from . import align, ffmpeg, subtitles, thumbnail, tts
 from .script import Scene
 
 FPS = 30
+SHORTS_MAX_SECONDS = 180  # 유튜브 쇼츠 최대 길이 (2024년 10월부터 3분)
 
 # 이름: (ffmpeg xfade 효과 이름, 화면에 보일 한국어 이름)
 TRANSITIONS: dict[str, tuple[str, str]] = {
@@ -101,6 +102,14 @@ def plan_timeline(scene_seconds: list[float], transition_seconds: float) -> Time
         boundary += f
         offsets.append((boundary - half) / FPS)
     return Timeline(frames, clips, offsets, d)
+
+
+def length_warning(seconds: float) -> str | None:
+    """쇼츠 최대 길이를 넘으면 경고 문구를 돌려줍니다."""
+    if seconds > SHORTS_MAX_SECONDS:
+        return (f"주의: 영상이 {seconds:.0f}초로, 쇼츠 최대 길이({SHORTS_MAX_SECONDS // 60}분)를 넘습니다. "
+                "일반 영상으로 올라갈 수 있습니다.")
+    return None
 
 
 def caption_style(o: Options) -> subtitles.CaptionStyle:
@@ -281,8 +290,9 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
 
         total = ffmpeg.duration(str(output))
         log(f"완료: {output} ({total:.1f}초), 자막 파일: {srt.name}{thumb_note}")
-        if total > 60:
-            log("주의: 60초를 넘으면 쇼츠로 분류되지 않을 수 있습니다.")
+        warning = length_warning(total)
+        if warning:
+            log(warning)
         return output
     finally:
         if o.keep_temp:
