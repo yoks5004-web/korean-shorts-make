@@ -22,7 +22,26 @@
 pip install -r requirements.txt
 ```
 
-## 사용법
+## 사용법 1: 화면(GUI)으로 만들기
+
+```bash
+python -m shorts_maker.gui
+```
+
+Windows에서는 `run_gui.bat`을 더블클릭해도 됩니다.
+
+![GUI 화면](docs/gui.png)
+
+1. 왼쪽에 대본을 씁니다. 빈 줄로 장면을 나눕니다.
+2. 대사를 넣을 장면에 커서를 두고 **사진 넣기 / 영상 넣기 / 배경색 넣기**를 누르면 그 장면의 배경이 지정됩니다.
+3. 오른쪽에서 목소리, 속도, 자막 글꼴·크기, 배경음악, 저장 위치를 고릅니다.
+4. **영상 만들기**를 누르고, 끝나면 **영상 보기**로 확인합니다.
+
+대본은 **저장/열기**로 `.txt` 파일로 보관할 수 있습니다.
+
+> Linux에서 `No module named 'tkinter'`가 나오면 `sudo apt install python3-tk`를 설치하세요. Windows·macOS 공식 Python에는 포함되어 있습니다.
+
+## 사용법 2: 명령줄로 만들기
 
 ```bash
 python -m shorts_maker examples/sample_script.txt -o output/sample.mp4
@@ -74,6 +93,7 @@ shorts_maker/
   subtitles.py  자막 나누기·시간 배분, ASS/SRT 작성
   render.py     장면 렌더링 → 합치기 → 자막·배경음악 → MP4
   cli.py        명령줄 실행
+  gui.py        데스크톱 화면 (tkinter)
 examples/       예시 대본과 샘플 사진·영상
 tests/          단위 테스트 (python -m pytest)
 ```
@@ -83,4 +103,3 @@ tests/          단위 테스트 (python -m pytest)
 - 음성의 실제 단어 타이밍으로 자막 싱크 정밀화
 - 자막 강조 색, 상단 제목 고정 문구
 - 장면 전환 효과
-- 간단한 GUI (대본 입력창 + 파일 선택)
