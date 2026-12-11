@@ -1,0 +1,382 @@
+"""데스크톱 GUI: python -m shorts_maker.gui
+
+대본을 쓰고, 사진·영상을 넣고, 목소리와 자막을 고른 뒤 [영상 만들기]를 누르면 MP4가 만들어집니다.
+파이썬 기본 tkinter만 사용하므로 추가 설치가 필요 없습니다.
+"""
+
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
+
+from .render import Options, make_video
+from .script import ScriptError, parse_script
+
+VOICES = {
+    "선희 (여성)": ("edge", "sunhi"),
+    "인준 (남성)": ("edge", "injoon"),
+    "현수 (남성)": ("edge", "hyunsu"),
+    "무음 (테스트)": ("silent", "sunhi"),
+}
+
+IMAGE_TYPES = [("사진", "*.jpg *.jpeg *.png *.webp *.bmp"), ("모든 파일", "*.*")]
+VIDEO_TYPES = [("영상", "*.mp4 *.mov *.mkv *.webm *.avi"), ("모든 파일", "*.*")]
+AUDIO_TYPES = [("오디오", "*.mp3 *.wav *.m4a *.ogg *.aac"), ("모든 파일", "*.*")]
+SCRIPT_TYPES = [("대본", "*.txt"), ("모든 파일", "*.*")]
+
+PLACEHOLDER = """# 빈 줄로 장면을 나눕니다. 위 버튼으로 사진·영상을 넣을 수 있어요.
+
+여기에 첫 번째 장면 대사를 쓰세요.
+
+두 번째 장면 대사입니다.
+"""
+
+
+def default_font() -> str:
+    if sys.platform.startswith("win"):
+        return "Malgun Gothic"
+    if sys.platform == "darwin":
+        return "Apple SD Gothic Neo"
+    return "Noto Sans CJK KR"
+
+
+def open_path(path: Path) -> None:
+    if sys.platform.startswith("win"):
+        os.startfile(path)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+class App(ttk.Frame):
+    def __init__(self, root: tk.Tk):
+        super().__init__(root, padding=10)
+        self.root = root
+        self.script_path: Path | None = None
+        self.messages: queue.Queue = queue.Queue()
+        self.worker: threading.Thread | None = None
+        self.last_output: Path | None = None
+
+        self.voice = tk.StringVar(value=next(iter(VOICES)))
+        self.rate = tk.IntVar(value=0)
+        self.font_name = tk.StringVar(value=default_font())
+        self.font_size = tk.IntVar(value=84)
+        self.caption_chars = tk.IntVar(value=16)
+        self.bgm = tk.StringVar()
+        self.bgm_volume = tk.IntVar(value=12)
+        self.output = tk.StringVar(value=str(Path.cwd() / "output" / "shorts.mp4"))
+        self.status = tk.StringVar(value="대본을 쓰고 [영상 만들기]를 누르세요.")
+
+        self._build()
+        self.grid(sticky="nsew")
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
+        self.after(100, self._poll)
+
+    # ---------- 화면 구성 ----------
+    def _build(self) -> None:
+        self.columnconfigure(0, weight=3)
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        bar = ttk.Frame(self)
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        for text, cmd in [
+            ("열기", self.open_script), ("저장", self.save_script),
+            ("사진 넣기", self.insert_image), ("영상 넣기", self.insert_video),
+            ("배경색 넣기", self.insert_color), ("새 장면", self.new_scene),
+        ]:
+            ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=(0, 4))
+
+        # 대본 편집기
+        editor = ttk.LabelFrame(self, text="대본", padding=4)
+        editor.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
+        editor.columnconfigure(0, weight=1)
+        editor.rowconfigure(0, weight=1)
+        text_font = tkfont.nametofont("TkTextFont").copy()
+        text_font.configure(size=13)
+        self.text = tk.Text(editor, wrap="word", undo=True, font=text_font, width=48, height=14)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(editor, command=self.text.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.text.configure(yscrollcommand=scroll.set)
+        self.text.insert("1.0", PLACEHOLDER)
+        self.text.tag_configure("directive", foreground="#2563eb")
+        self.text.tag_configure("comment", foreground="#8a8a8a")
+        self.text.bind("<<Modified>>", self._on_modified)
+        self._highlight()
+
+        # 설정
+        side = ttk.Frame(self)
+        side.grid(row=1, column=1, sticky="nsew")
+        side.columnconfigure(0, weight=1)
+
+        voice = ttk.LabelFrame(side, text="음성", padding=8)
+        voice.grid(row=0, column=0, sticky="ew")
+        voice.columnconfigure(1, weight=1)
+        ttk.Label(voice, text="목소리").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(voice, textvariable=self.voice, values=list(VOICES), state="readonly",
+                     width=14).grid(row=0, column=1, sticky="ew")
+        ttk.Label(voice, text="속도").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self._scale(voice, self.rate, -50, 50, "%+d%%").grid(row=1, column=1, sticky="ew", pady=(6, 0))
+
+        sub = ttk.LabelFrame(side, text="자막", padding=8)
+        sub.grid(row=1, column=0, sticky="ew", pady=8)
+        sub.columnconfigure(1, weight=1)
+        ttk.Label(sub, text="글꼴").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(sub, textvariable=self.font_name, values=self._korean_fonts(),
+                     width=16).grid(row=0, column=1, sticky="ew")
+        ttk.Label(sub, text="크기").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(sub, from_=40, to=160, increment=4, textvariable=self.font_size,
+                    width=6).grid(row=1, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(sub, text="한 줄 글자 수").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Spinbox(sub, from_=6, to=30, textvariable=self.caption_chars,
+                    width=6).grid(row=2, column=1, sticky="w", pady=(6, 0))
+
+        music = ttk.LabelFrame(side, text="배경음악 (선택)", padding=8)
+        music.grid(row=2, column=0, sticky="ew")
+        music.columnconfigure(0, weight=1)
+        ttk.Entry(music, textvariable=self.bgm).grid(row=0, column=0, sticky="ew")
+        ttk.Button(music, text="찾기", width=5, command=self.pick_bgm).grid(row=0, column=1, padx=(4, 0))
+        ttk.Button(music, text="빼기", width=5, command=lambda: self.bgm.set("")).grid(row=0, column=2, padx=(4, 0))
+        ttk.Label(music, text="음량").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self._scale(music, self.bgm_volume, 0, 100, "%d%%").grid(
+            row=2, column=0, columnspan=3, sticky="ew")
+
+        out = ttk.LabelFrame(side, text="저장 위치", padding=8)
+        out.grid(row=3, column=0, sticky="ew", pady=8)
+        out.columnconfigure(0, weight=1)
+        ttk.Entry(out, textvariable=self.output).grid(row=0, column=0, sticky="ew")
+        ttk.Button(out, text="변경", width=5, command=self.pick_output).grid(row=0, column=1, padx=(4, 0))
+
+        # 만들기 / 진행 막대 / 결과 버튼 (아래쪽 한 줄)
+        actions = ttk.Frame(self)
+        actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        actions.columnconfigure(1, weight=1)
+        self.make_btn = ttk.Button(actions, text="▶  영상 만들기", command=self.start)
+        self.make_btn.grid(row=0, column=0, ipadx=16, ipady=6)
+        self.progress = ttk.Progressbar(actions, mode="determinate")
+        self.progress.grid(row=0, column=1, sticky="ew", padx=8)
+        self.play_btn = ttk.Button(actions, text="영상 보기", state="disabled",
+                                   command=lambda: self.last_output and open_path(self.last_output))
+        self.play_btn.grid(row=0, column=2)
+        self.folder_btn = ttk.Button(actions, text="폴더 열기", state="disabled",
+                                     command=lambda: self.last_output and open_path(self.last_output.parent))
+        self.folder_btn.grid(row=0, column=3, padx=(4, 0))
+
+        # 진행 기록
+        log = ttk.LabelFrame(self, text="진행 상황", padding=4)
+        log.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        log.columnconfigure(0, weight=1)
+        self.log = tk.Text(log, height=4, state="disabled", wrap="word")
+        self.log.grid(row=0, column=0, sticky="ew")
+        ttk.Label(self, textvariable=self.status).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+    def _scale(self, parent, var: tk.IntVar, lo: int, hi: int, fmt: str) -> ttk.Frame:
+        frame = ttk.Frame(parent)
+        frame.columnconfigure(0, weight=1)
+        label = ttk.Label(frame, width=5, anchor="e")
+        update = lambda *_: label.configure(text=fmt % var.get())
+        scale = ttk.Scale(frame, from_=lo, to=hi, orient="horizontal",
+                          command=lambda v: (var.set(round(float(v))), update()))
+        scale.set(var.get())
+        scale.grid(row=0, column=0, sticky="ew")
+        label.grid(row=0, column=1)
+        update()
+        return frame
+
+    def _korean_fonts(self) -> list[str]:
+        keys = ("gothic", "고딕", "nanum", "나눔", "noto sans cjk", "noto sans kr", "malgun",
+                "맑은", "apple sd", "gulim", "굴림", "dotum", "돋움", "batang", "바탕", "pretendard")
+        fonts = sorted({f for f in tkfont.families() if any(k in f.lower() for k in keys)})
+        default = default_font()
+        return [default] + [f for f in fonts if f != default]
+
+    # ---------- 대본 편집 ----------
+    def _on_modified(self, _event=None) -> None:
+        if self.text.edit_modified():
+            self._highlight()
+            self.text.edit_modified(False)
+
+    def _highlight(self) -> None:
+        for tag in ("directive", "comment"):
+            self.text.tag_remove(tag, "1.0", "end")
+        lines = self.text.get("1.0", "end-1c").split("\n")
+        for i, line in enumerate(lines, 1):
+            s = line.strip()
+            if s.startswith("#"):
+                self.text.tag_add("comment", f"{i}.0", f"{i}.end")
+            elif s.startswith("[") and s.endswith("]"):
+                self.text.tag_add("directive", f"{i}.0", f"{i}.end")
+
+    def _insert_scene(self, directive: str) -> None:
+        """커서가 있는 장면 위에 배경 지정 줄을 넣습니다. 이미 있으면 바꿉니다."""
+        line_no = int(self.text.index("insert").split(".")[0])
+        start = line_no
+        while start > 1 and self.text.get(f"{start - 1}.0", f"{start - 1}.end").strip():
+            start -= 1
+        first = self.text.get(f"{start}.0", f"{start}.end").strip()
+        if not first:  # 빈 줄 위: 새 장면으로 시작
+            self.text.insert(f"{start}.0", f"{directive}\n")
+        elif first.startswith("[") and first.endswith("]"):
+            self.text.delete(f"{start}.0", f"{start}.end")
+            self.text.insert(f"{start}.0", directive)
+        else:
+            self.text.insert(f"{start}.0", f"{directive}\n")
+        self._highlight()
+        self.text.focus_set()
+
+    def insert_image(self) -> None:
+        path = filedialog.askopenfilename(title="사진 선택", filetypes=IMAGE_TYPES)
+        if path:
+            self._insert_scene(f"[image: {path}]")
+
+    def insert_video(self) -> None:
+        path = filedialog.askopenfilename(title="영상 선택", filetypes=VIDEO_TYPES)
+        if path:
+            self._insert_scene(f"[video: {path}]")
+
+    def insert_color(self) -> None:
+        color = colorchooser.askcolor(title="배경색 선택", color="#1e1e2e")[1]
+        if color:
+            self._insert_scene(f"[color: {color}]")
+
+    def new_scene(self) -> None:
+        content = self.text.get("1.0", "end-1c").rstrip("\n")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", content + "\n\n새 장면 대사를 쓰세요.\n")
+        self.text.see("end")
+        self.text.mark_set("insert", "end-1c linestart")
+        self._highlight()
+        self.text.focus_set()
+
+    def open_script(self) -> None:
+        path = filedialog.askopenfilename(title="대본 열기", filetypes=SCRIPT_TYPES)
+        if not path:
+            return
+        self.script_path = Path(path)
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", self.script_path.read_text(encoding="utf-8"))
+        self.output.set(str(self.script_path.with_suffix(".mp4")))
+        self._highlight()
+        self.status.set(f"열었습니다: {self.script_path}")
+
+    def save_script(self) -> None:
+        path = filedialog.asksaveasfilename(
+            title="대본 저장", defaultextension=".txt", filetypes=SCRIPT_TYPES,
+            initialfile=self.script_path.name if self.script_path else "대본.txt")
+        if not path:
+            return
+        self.script_path = Path(path)
+        self.script_path.write_text(self.text.get("1.0", "end-1c"), encoding="utf-8")
+        self.status.set(f"저장했습니다: {self.script_path}")
+
+    def pick_bgm(self) -> None:
+        path = filedialog.askopenfilename(title="배경음악 선택", filetypes=AUDIO_TYPES)
+        if path:
+            self.bgm.set(path)
+
+    def pick_output(self) -> None:
+        current = Path(self.output.get())
+        path = filedialog.asksaveasfilename(
+            title="저장 위치", defaultextension=".mp4", filetypes=[("MP4 영상", "*.mp4")],
+            initialdir=str(current.parent), initialfile=current.name)
+        if path:
+            self.output.set(path)
+
+    # ---------- 영상 만들기 ----------
+    def _write_log(self, message: str) -> None:
+        self.log.configure(state="normal")
+        self.log.insert("end", message + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def start(self) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+        base = self.script_path.parent if self.script_path else Path.cwd()
+        try:
+            scenes = parse_script(self.text.get("1.0", "end-1c"), base)
+        except ScriptError as exc:
+            messagebox.showerror("대본 오류", str(exc))
+            return
+        if self.bgm.get() and not Path(self.bgm.get()).is_file():
+            messagebox.showerror("배경음악 오류", "배경음악 파일을 찾을 수 없습니다.")
+            return
+        output = self.output.get().strip()
+        if not output:
+            messagebox.showerror("저장 위치", "저장할 파일 경로를 정해 주세요.")
+            return
+
+        engine, voice = VOICES[self.voice.get()]
+        try:
+            options = Options(
+                tts_engine=engine, voice=voice, rate=f"{self.rate.get():+d}%",
+                font=self.font_name.get() or default_font(), font_size=int(self.font_size.get()),
+                max_caption_chars=int(self.caption_chars.get()),
+                bgm=self.bgm.get() or None, bgm_volume=self.bgm_volume.get() / 100,
+            )
+        except (tk.TclError, ValueError):
+            messagebox.showerror("설정 오류", "자막 크기와 글자 수는 숫자로 입력해 주세요.")
+            return
+
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+        self.progress.configure(maximum=len(scenes) * 2 + 3, value=0)
+        self.make_btn.configure(state="disabled")
+        self.play_btn.configure(state="disabled")
+        self.folder_btn.configure(state="disabled")
+        self.status.set(f"장면 {len(scenes)}개로 영상을 만드는 중…")
+
+        def work():
+            try:
+                result = make_video(scenes, output, options, log=lambda m: self.messages.put(("log", m)))
+                self.messages.put(("done", result))
+            except Exception as exc:  # 어떤 오류든 화면에 보여 줍니다
+                self.messages.put(("error", exc))
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                kind, payload = self.messages.get_nowait()
+                if kind == "log":
+                    self._write_log(payload)
+                    self.progress.step(1)
+                elif kind == "done":
+                    self.last_output = Path(payload)
+                    self.progress.configure(value=self.progress["maximum"])
+                    self.make_btn.configure(state="normal")
+                    self.play_btn.configure(state="normal")
+                    self.folder_btn.configure(state="normal")
+                    self.status.set(f"완료! {self.last_output}")
+                else:
+                    self._write_log(f"오류: {payload}")
+                    self.make_btn.configure(state="normal")
+                    self.status.set("실패했습니다. 진행 상황의 오류 내용을 확인하세요.")
+                    messagebox.showerror("영상 만들기 실패", str(payload))
+        except queue.Empty:
+            pass
+        self.after(100, self._poll)
+
+
+def main() -> None:
+    root = tk.Tk()
+    root.title("한국어 쇼츠 만들기")
+    root.minsize(900, 640)
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
