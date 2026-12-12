@@ -11,6 +11,7 @@
   RENDER_QUALITY        fast/high (기본 fast, 무료 서버에서는 fast 권장)
   FFMPEG_THREADS        FFmpeg 스레드 수 (기본 2, 메모리가 부족하면 1)
   PEXELS_API_KEY, PIXABAY_API_KEY  (선택) 있으면 더 좋은 무료 사진 검색에 사용
+  GEMINI_API_KEY        (선택) 있으면 주제만 넣고 대본 자동 생성 (무료 키: aistudio.google.com/apikey)
   DATA_DIR              작업 파일 폴더 (기본: 임시 폴더)
 """
 
@@ -31,7 +32,7 @@ from flask import (Flask, abort, jsonify, redirect, render_template, request, se
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from shorts_maker import images
+from shorts_maker import images, scriptgen
 from shorts_maker.render import TRANSITIONS
 
 from .jobs import JobManager
@@ -233,7 +234,11 @@ def create_app(config: dict | None = None) -> Flask:
             max_upload_mb=app.config["MAX_UPLOAD_MB"], max_images=MAX_IMAGES,
             image_search=manager.settings.image_search,
             show_logout=bool(app.config["APP_PASSWORD"]),
+            script_ai=script_ai_enabled(),
         )
+
+    def script_ai_enabled() -> bool:
+        return bool(os.environ.get("GEMINI_API_KEY", "").strip())
 
     @app.get("/healthz")
     def healthz():
@@ -276,6 +281,27 @@ def create_app(config: dict | None = None) -> Flask:
                 raise UserError("배경음악 파일을 읽을 수 없습니다. 다른 파일을 올려 주세요.") from exc
             bgm_path = str(path)
         return image_paths, bgm_path
+
+    @app.post("/api/script")
+    @login_required
+    def make_script():
+        """주제로 대본 만들기 (Gemini 무료 API). 만든 대본은 화면에서 고친 뒤 영상으로 만듭니다."""
+        check_csrf()
+        if not script_ai_enabled():
+            raise UserError("대본 자동 생성이 꺼져 있습니다. 관리자가 Render → Environment 에 "
+                            "GEMINI_API_KEY 를 넣으면 켜집니다.")
+        try:
+            duration = int(request.form.get("duration", "45"))
+        except ValueError as exc:
+            raise UserError("영상 길이를 다시 선택해 주세요.") from exc
+        if duration not in DURATIONS:
+            raise UserError("영상 길이는 30초, 45초, 60초 중에서 골라 주세요.")
+        try:
+            result = scriptgen.generate_script(request.form.get("topic", ""), duration)
+        except scriptgen.ScriptGenError as exc:
+            raise UserError(str(exc)) from exc
+        return jsonify(title=result.title, script=result.script,
+                       image_topic=result.image_topic, model=result.model)
 
     @app.post("/api/jobs")
     @login_required

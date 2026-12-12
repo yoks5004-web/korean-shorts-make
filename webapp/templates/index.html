@@ -14,8 +14,21 @@
   <!-- 1. 만들기 화면 -->
   <form id="make-form" class="stack" novalidate>
     <section class="card">
+      <label class="label" for="ai-topic">① 주제로 대본 만들기 <small class="muted">(무료 AI)</small></label>
+      {% if script_ai %}
+      <div class="row gap-inline">
+        <input class="input" id="ai-topic" maxlength="100" placeholder="예: 하루 물 8잔, 꼭 마셔야 할까?" enterkeyhint="go">
+        <button type="button" class="btn primary" id="ai-btn">✨ 대본 만들기</button>
+      </div>
+      <p class="hint" id="ai-status">주제를 쓰고 누르면 아래 대본 칸이 채워집니다. 읽어 보고 고친 뒤 영상을 만드세요.</p>
+      {% else %}
+      <p class="hint">아직 꺼져 있습니다. Render → Environment 에 <b>GEMINI_API_KEY</b>(무료)를 넣으면 주제만 쓰고 대본을 자동으로 만들 수 있어요.</p>
+      {% endif %}
+    </section>
+
+    <section class="card">
       <div class="row-between">
-        <label class="label" for="script">① 대본 입력</label>
+        <label class="label" for="script">대본 입력 <small class="muted">(직접 써도 됩니다)</small></label>
         <button type="button" class="chip small" id="sample-btn">예시 넣기</button>
       </div>
       <textarea id="script" name="script" class="input script" rows="10" maxlength="2000"

@@ -43,6 +43,9 @@ body {
 .hidden { display: none !important; }
 .row { display: flex; }
 .row.gap { gap: 10px; margin-top: 10px; }
+.row.gap-inline { gap: 8px; align-items: stretch; }
+.row.gap-inline .input { flex: 1 1 auto; min-width: 0; }
+.row.gap-inline .btn { flex: 0 0 auto; white-space: nowrap; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 .input {

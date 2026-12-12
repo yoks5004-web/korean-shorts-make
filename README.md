@@ -5,7 +5,8 @@
 ## 📱 웹사이트로 쓰기 (갤럭시 스마트폰)
 
 1. 배포된 주소에 접속해 **접속 비밀번호**를 입력합니다.
-2. **① 대본 입력**에 한국어 대본을 붙여 넣습니다. (`예시 넣기`로 연습해 볼 수 있어요)
+2. **① 주제로 대본 만들기**에 주제를 한 줄 쓰고 **✨ 대본 만들기**를 누르면, 고른 영상 길이에 맞는 대본·위쪽 제목·사진 검색어가 자동으로 채워집니다. 읽어 보고 고친 뒤 영상을 만드세요. (`GEMINI_API_KEY`가 있을 때만 보입니다 → [아래 설명](#주제로-대본-자동-생성-gemini-무료-api))
+   또는 **대본 입력** 칸에 직접 쓴 한국어 대본을 붙여 넣습니다. (`예시 넣기`로 연습해 볼 수 있어요)
    - 문장 단위로 자동으로 장면이 나뉩니다. 빈 줄은 장면 경계로 존중합니다.
    - `*별표*`로 감싼 말은 자막에서 노란색으로 강조됩니다.
    - 아래에 글자 수와 선택한 길이에 맞는 권장 글자 수가 보입니다.
@@ -41,6 +42,18 @@ API 키 없이 동작합니다. 키는 **선택 사항**이며 넣으면 사진 
 4. Wikimedia Commons — 키 불필요
 5. 모두 실패하면 대체 그라데이션 이미지
 
+### 주제로 대본 자동 생성 (Gemini 무료 API)
+
+1. [Google AI Studio](https://aistudio.google.com/apikey)에 구글 계정으로 로그인 → **Create API key** → 키 복사. 카드 등록이 필요 없고 **결제 정보를 넣지 않으면 요금이 나오지 않습니다.**
+2. Render 대시보드 → 서비스 → **Environment** → `GEMINI_API_KEY`에 붙여 넣고 저장 (자동으로 다시 시작됨).
+3. 웹 화면 맨 위에 **① 주제로 대본 만들기** 칸이 나타납니다.
+
+- 무료 한도: 계정·모델마다 다르며 AI Studio의 rate limit 화면에서 확인합니다(대략 분당 5~15회, 하루 수십~수백 회). 쇼츠 1편에 요청 1번이라 개인 사용에는 충분합니다.
+- 한도를 넘으면 더 가벼운 Flash-Lite 모델로 한 번 더 시도하고, 그래도 안 되면 언제 다시 하면 되는지 안내합니다. 하루 한도는 한국 시간 오후 5시(여름 4시)에 초기화됩니다.
+- 무료 사용분의 입력·출력은 구글이 서비스 개선에 쓸 수 있습니다. 개인 정보는 주제에 넣지 마세요.
+- 모델은 `GEMINI_MODEL`(쉼표로 여러 개, 앞에서부터 시도)로 바꿀 수 있습니다. 기본 `gemini-3.6-flash,gemini-3.5-flash-lite`.
+- AI가 쓴 내용은 사실과 다를 수 있으니, 특히 건강·역사 주제는 영상을 만들기 전에 꼭 읽어 보세요.
+
 > Claude API·유료 이미지/영상 생성 API는 쓰지 않습니다.
 
 ## 🚀 Render에 배포하기 (무료)
@@ -68,6 +81,8 @@ API 키 없이 동작합니다. 키는 **선택 사항**이며 넣으면 사진 
 | `RENDER_QUALITY` | `fast`(빠름, 무료 서버 권장) / `high` | `fast` |
 | `FFMPEG_THREADS` | FFmpeg 스레드 수. 메모리 부족 오류가 나면 `1` | `2` |
 | `PEXELS_API_KEY`, `PIXABAY_API_KEY` | (선택) 무료 사진 API 키 | 없음 |
+| `GEMINI_API_KEY` | (선택) 주제로 대본 자동 생성용 Google Gemini 무료 키 | 없음 → 기능 숨김 |
+| `GEMINI_MODEL` | (선택) 대본 생성 모델, 쉼표로 여러 개 | `gemini-3.6-flash,gemini-3.5-flash-lite` |
 
 ### 무료 요금제에서 알아 둘 점
 
@@ -146,6 +161,16 @@ Windows에서는 `run_gui.bat`을 더블클릭해도 됩니다.
 > Linux에서 `No module named 'tkinter'`가 나오면 `sudo apt install python3-tk`를 설치하세요. Windows·macOS 공식 Python에는 포함되어 있습니다.
 
 ## 사용법 2: 명령줄로 만들기
+
+**주제만으로 대본 파일 만들기** (Gemini 무료 키 필요, [받는 법](#주제로-대본-자동-생성-gemini-무료-api)):
+
+```bash
+# Windows PowerShell: $env:GEMINI_API_KEY="발급받은키"   /  macOS·Linux: export GEMINI_API_KEY=발급받은키
+python -m shorts_maker.scriptgen "하루 물 8잔, 꼭 마셔야 할까?" -o 대본/물8잔.txt --duration 45
+python -m shorts_maker 대본/물8잔.txt -o output/물8잔.mp4
+```
+
+만들어진 대본 파일은 GUI의 **열기**로 불러와 고칠 수도 있습니다.
 
 ```bash
 python -m shorts_maker examples/sample_script.txt -o output/sample.mp4

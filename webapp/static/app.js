@@ -63,6 +63,41 @@
   $("script").addEventListener("input", () => localStorage.setItem(DRAFT_KEY, $("script").value));
   updateCount();
 
+  // ---------- 주제로 대본 만들기 (Gemini 무료 API) ----------
+  const aiBtn = $("ai-btn");
+  if (aiBtn) {
+    const aiStatus = $("ai-status");
+    const makeScript = async () => {
+      const topic = $("ai-topic").value.trim();
+      formError("");
+      if (topic.length < 2) { aiStatus.textContent = "주제를 두 글자 이상 써 주세요."; $("ai-topic").focus(); return; }
+      if ($("script").value.trim() && !confirm("지금 쓴 대본을 새 대본으로 바꿀까요?")) return;
+      const data = new FormData();
+      data.set("topic", topic);
+      data.set("duration", form.querySelector('input[name="duration"]:checked').value);
+      aiBtn.disabled = true;
+      aiBtn.textContent = "만드는 중…";
+      aiStatus.textContent = "AI가 대본을 쓰고 있어요. 보통 5~20초 걸립니다.";
+      try {
+        const r = await fetchJson("/api/script", { method: "POST", body: data, headers: { "X-CSRF-Token": csrf } });
+        $("script").value = r.script;
+        localStorage.setItem(DRAFT_KEY, r.script);
+        if (r.title) $("title").value = r.title;
+        if (r.image_topic && !$("topic").value.trim()) $("topic").value = r.image_topic;
+        updateCount();
+        aiStatus.textContent = "대본을 만들었어요. 읽어 보고 고친 뒤 아래에서 영상을 만드세요. (마음에 안 들면 다시 누르세요)";
+        $("script").scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (err) {
+        if (err.message !== "login") aiStatus.textContent = err.message || "대본을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+      } finally {
+        aiBtn.disabled = false;
+        aiBtn.textContent = "✨ 대본 만들기";
+      }
+    };
+    aiBtn.addEventListener("click", makeScript);
+    $("ai-topic").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); makeScript(); } });
+  }
+
   // ---------- 배경음악 ----------
   function updateBgm() {
     const v = form.querySelector('input[name="bgm"]:checked').value;

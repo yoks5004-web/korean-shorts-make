@@ -250,3 +250,49 @@ def test_real_pipeline_end_to_end(tmp_path):
 
 def test_validate_accepts_good_input():
     validate(JobParams(script=SCRIPT, duration=30))
+
+
+# ---------- 주제로 대본 만들기 ----------
+
+def test_script_ai_hidden_without_key(make_client, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    client, _ = make_client()
+    login(client)
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="ai-btn"' not in html and "GEMINI_API_KEY" in html
+    token = csrf_of(client, "/")
+    r = client.post("/api/script", data={"topic": "물", "duration": "45"},
+                    headers={"X-CSRF-Token": token})
+    assert r.status_code == 400 and "꺼져" in r.get_json()["error"]
+
+
+def test_script_ai_generates(make_client, monkeypatch):
+    from shorts_maker import scriptgen
+    client, _ = make_client(GEMINI_API_KEY="k")
+    login(client)
+    assert 'id="ai-btn"' in client.get("/").get_data(as_text=True)
+    token = csrf_of(client, "/")
+    assert client.post("/api/script", data={"topic": "물"}).status_code == 400  # CSRF 없음
+
+    seen = {}
+
+    def fake(topic, duration):
+        seen.update(topic=topic, duration=duration)
+        return scriptgen.GeneratedScript("제목", "첫 문장이에요.\n\n둘째 문장이에요.", "water", "m")
+    monkeypatch.setattr(scriptgen, "generate_script", fake)
+    r = client.post("/api/script", data={"topic": "하루 물 8잔", "duration": "30"},
+                    headers={"X-CSRF-Token": token})
+    assert r.status_code == 200
+    assert r.get_json() == {"title": "제목", "script": "첫 문장이에요.\n\n둘째 문장이에요.",
+                            "image_topic": "water", "model": "m"}
+    assert seen == {"topic": "하루 물 8잔", "duration": 30}
+
+    def failing(topic, duration):
+        raise scriptgen.ScriptGenError("무료 사용 한도를 다 썼습니다.")
+    monkeypatch.setattr(scriptgen, "generate_script", failing)
+    r = client.post("/api/script", data={"topic": "물", "duration": "45"},
+                    headers={"X-CSRF-Token": token})
+    assert r.status_code == 400 and "한도" in r.get_json()["error"]
+    r = client.post("/api/script", data={"topic": "물", "duration": "99"},
+                    headers={"X-CSRF-Token": token})
+    assert r.status_code == 400

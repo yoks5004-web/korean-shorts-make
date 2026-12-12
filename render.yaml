@@ -32,3 +32,6 @@ services:
         sync: false
       - key: PIXABAY_API_KEY
         sync: false
+      # 선택: 주제만 넣고 대본 자동 생성 (Google Gemini 무료 키, 없으면 이 기능만 꺼짐)
+      - key: GEMINI_API_KEY
+        sync: false
