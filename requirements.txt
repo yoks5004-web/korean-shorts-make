@@ -1,1 +1,5 @@
-edge-tts>=6.1  # 7.x 권장 (단어별 시간 정보)
+edge-tts>=7.0  # 무료 한국어 AI 음성 (단어별 시간 정보)
+Flask>=3.0
+gunicorn>=22.0
+Pillow>=10.0
+requests>=2.31

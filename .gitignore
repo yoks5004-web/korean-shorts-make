@@ -5,3 +5,5 @@ output/
 build/
 *.mp4
 !examples/assets/*.mp4
+.env
+data/

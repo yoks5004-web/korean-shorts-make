@@ -1,0 +1,9 @@
+{
+  "name": "쇼츠 자동 제작기",
+  "short_name": "쇼츠제작",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#12131a",
+  "theme_color": "#12131a",
+  "icons": [{"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+}

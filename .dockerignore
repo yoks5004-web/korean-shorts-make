@@ -1,0 +1,10 @@
+.git
+__pycache__
+*.pyc
+.venv
+output
+tests
+docs
+examples
+*.mp4
+.env

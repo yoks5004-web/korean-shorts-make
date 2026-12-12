@@ -64,6 +64,17 @@ class Options:
     transition: str = "fade"
     transition_duration: float = 0.5
     keep_temp: bool = False
+    # 영상 길이 맞추기: 정하면 말하기 속도와 장면 여유를 조절해 이 길이(초)에 가깝게 만듭니다.
+    target_seconds: float | None = None
+    min_rate: int = -20                  # 길이 맞추기에 쓸 가장 느린 속도(%)
+    max_rate: int = 50                   # 길이 맞추기에 쓸 가장 빠른 속도(%)
+    max_scene_padding: float = 1.2       # 대본이 짧을 때 늘릴 수 있는 장면 끝 여유(초)
+    # 사진 움직임을 부드럽게 하려고 몇 배 해상도에서 확대·이동할지 (클수록 부드럽지만 느림)
+    motion_supersample: float = 2.0
+    preset_intermediate: str = "veryfast"  # 중간 파일 인코딩 속도
+    preset_final: str = "medium"           # 최종 파일 인코딩 속도
+    crf_final: int = 20                    # 최종 화질 (낮을수록 고화질·큰 파일)
+    threads: int = 0                       # FFmpeg 인코딩 스레드 수 (0 = 자동, 메모리가 적으면 1~2)
 
 
 @dataclass
@@ -133,9 +144,48 @@ def make_thumbnail(scenes: list[Scene], video_output: str | Path, o: Options | N
         o.width, o.height, o.thumbnail_text, o.thumbnail_size, o.fonts_dir)
 
 
-def _video_args() -> list[str]:
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+def _video_args(preset: str = "veryfast") -> list[str]:
+    return ["-c:v", "libx264", "-preset", preset, "-crf", "18", "-pix_fmt", "yuv420p",
             "-r", str(FPS)]
+
+
+# 사진 움직임 (켄 번즈 효과). 이름: 화면에 보일 한국어 이름
+MOTIONS: dict[str, str] = {
+    "zoomin": "천천히 확대",
+    "zoomout": "천천히 축소",
+    "panleft": "왼쪽으로 이동",
+    "panright": "오른쪽으로 이동",
+    "panup": "위로 이동",
+    "pandown": "아래로 이동",
+}
+MOTION_ZOOM = 1.15  # 이동 효과에서 쓰는 확대 배율 (이동할 여유)
+
+
+def motion_filter(motion: str, frames: int, w: int, h: int) -> str:
+    """zoompan 필터 식. 시작과 끝을 부드럽게(ease-in-out) 움직입니다."""
+    if motion not in MOTIONS:
+        raise ValueError(f"알 수 없는 사진 움직임: {motion}")
+    last = max(1, frames - 1)
+    p = f"(0.5-0.5*cos(PI*on/{last}))"   # 0 → 1, 부드럽게
+    zx = MOTION_ZOOM - 1
+    z, x, y = str(MOTION_ZOOM), "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    if motion == "zoomin":
+        z = f"1+{zx:.3f}*{p}"
+    elif motion == "zoomout":
+        z = f"{MOTION_ZOOM}-{zx:.3f}*{p}"
+    elif motion == "panleft":    # 화면이 왼쪽으로 흘러감 (보는 위치가 오른쪽 → 왼쪽)
+        x = f"(iw-iw/zoom)*(1-{p})"
+    elif motion == "panright":
+        x = f"(iw-iw/zoom)*{p}"
+    elif motion == "panup":
+        y = f"(ih-ih/zoom)*(1-{p})"
+    elif motion == "pandown":
+        y = f"(ih-ih/zoom)*{p}"
+    return f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={w}x{h}:fps={FPS}"
+
+
+def _even(v: float) -> int:
+    return max(2, int(round(v / 2)) * 2)
 
 
 def _render_scene_video(scene: Scene, frames: int, out: Path, o: Options) -> None:
@@ -143,13 +193,13 @@ def _render_scene_video(scene: Scene, frames: int, out: Path, o: Options) -> Non
     fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
 
     if scene.media_type == "image":
-        # 천천히 확대되는 효과(켄 번즈). 떨림을 줄이려고 2배 해상도에서 확대합니다.
+        # 확대·이동 효과(켄 번즈). 떨림을 줄이려고 더 큰 해상도에서 움직인 뒤 줄입니다.
+        sw, sh = _even(w * o.motion_supersample), _even(h * o.motion_supersample)
         vf = (
-            f"scale={w * 2}:{h * 2}:force_original_aspect_ratio=increase,crop={w * 2}:{h * 2},"
-            f"zoompan=z='min(zoom+0.0006,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-            f":d={frames}:s={w}x{h}:fps={FPS},setsar=1"
+            f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+            f"{motion_filter(scene.motion, frames, w, h)},setsar=1"
         )
-        inputs = ["-i", scene.media]
+        inputs = ["-i", scene.media]  # 사진 한 장에서 zoompan이 모든 프레임을 만듭니다
     elif scene.media_type == "video":
         vf = f"{fit},fps={FPS}"
         inputs = ["-stream_loop", "-1", "-i", scene.media]
@@ -158,7 +208,7 @@ def _render_scene_video(scene: Scene, frames: int, out: Path, o: Options) -> Non
         inputs = ["-f", "lavfi", "-i", f"color=c={scene.media}:s={w}x{h}:r={FPS}"]
 
     ffmpeg.run([*inputs, "-map", "0:v", "-vf", vf, "-frames:v", str(frames), "-an",
-                *_video_args(), str(out)])
+                *_video_args(o.preset_intermediate), *_thread_args(o.threads), str(out)])
 
 
 def _pad_audio(src: Path, frames: int, out: Path) -> None:
@@ -175,7 +225,20 @@ def _pick_effects(name: str, count: int) -> list[str]:
     return [TRANSITIONS[name][0]] * count
 
 
-def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Path) -> Path:
+JOIN_GROUP = 4  # 전환 효과를 넣을 때 한 번에 여는 클립 수 (많이 열면 메모리를 많이 씀)
+
+
+def _xfade_offsets(frames: list[int], d: int) -> list[float]:
+    """이어 붙일 클립 길이(프레임)와 전환 길이로 각 전환의 시작 시각(초)을 계산합니다."""
+    offsets, total = [], 0
+    for k in range(1, len(frames)):
+        total += frames[k - 1]
+        offsets.append((total - k * d) / FPS)
+    return offsets
+
+
+def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Path,
+                preset: str = "veryfast", threads: int = 0) -> Path:
     out = work / "video.mp4"
     if transition == "none" or timeline.transition_frames == 0:
         (work / "video_list.txt").write_text(
@@ -184,18 +247,98 @@ def _join_video(clips: list[Path], timeline: Timeline, transition: str, work: Pa
                    cwd=str(work))
         return out
 
+    # 클립을 JOIN_GROUP개씩 묶어 전환을 넣고, 묶음끼리 다시 잇습니다 (메모리 절약).
+    # 각 클립은 앞뒤로 전환 길이의 절반만큼 여유가 있으므로, 묶음 끝에도 그 여유가 남아
+    # 다음 단계에서 같은 방식으로 이을 수 있습니다.
+    d = timeline.transition_frames
     effects = _pick_effects(transition, len(clips) - 1)
-    d = timeline.transition_frames / FPS
-    parts = [f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[v{i}]" for i in range(len(clips))]
-    prev = "v0"
-    for i, (fx, offset) in enumerate(zip(effects, timeline.offsets), 1):
-        label = f"x{i}"
-        parts.append(f"[{prev}][v{i}]xfade=transition={fx}:duration={d:.6f}:offset={offset:.6f}[{label}]")
-        prev = label
-    inputs = [arg for c in clips for arg in ("-i", c.name)]
-    ffmpeg.run([*inputs, "-filter_complex", ";".join(parts), "-map", f"[{prev}]",
-                *_video_args(), out.name], cwd=str(work))
+    items = list(zip(clips, timeline.clip_frames))
+    level = 0
+    while len(items) > 1:
+        next_items, next_effects = [], []
+        for g in range(0, len(items), JOIN_GROUP):
+            group = items[g:g + JOIN_GROUP]
+            if g + len(group) < len(items):
+                next_effects.append(effects[g + len(group) - 1])
+            if len(group) == 1:
+                next_items.append(group[0])
+                continue
+            frames = [f for _, f in group]
+            target = out if len(items) <= JOIN_GROUP else work / f"join{level}_{g:03d}.mp4"
+            parts = [f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[v{i}]" for i in range(len(group))]
+            prev = "v0"
+            for i, (fx, offset) in enumerate(zip(effects[g:], _xfade_offsets(frames, d)), 1):
+                parts.append(f"[{prev}][v{i}]xfade=transition={fx}:duration={d / FPS:.6f}"
+                             f":offset={offset:.6f}[x{i}]")
+                prev = f"x{i}"
+            inputs = [arg for c, _ in group for arg in ("-threads", "1", "-i", c.name)]
+            ffmpeg.run([*inputs, "-filter_complex", ";".join(parts), "-map", f"[{prev}]",
+                        *_video_args(preset), *_thread_args(threads), target.name], cwd=str(work))
+            next_items.append((target, sum(frames) - (len(group) - 1) * d))
+        items, effects = next_items, next_effects
+        level += 1
     return out
+
+
+def _thread_args(threads: int) -> list[str]:
+    return ["-threads", str(threads)] if threads else []
+
+
+def _synthesize_all(scenes: list[Scene], work: Path, o: Options, rate: str, log) -> list[tts.Speech]:
+    n = len(scenes)
+    speech: list[tts.Speech] = []
+    for i, scene in enumerate(scenes, 1):
+        log(f"[{i}/{n}] 음성 생성: {scene.text[:30]}")
+        speech.append(tts.synthesize(scene.text, work / f"voice{i:03d}.wav",
+                                     o.tts_engine, o.voice, rate))
+    return speech
+
+
+MIN_SCENE_PADDING = 0.15  # 길이 맞추기에서 줄일 수 있는 장면 끝 여유의 최솟값(초)
+
+
+def plan_rate(current_rate: int, speech_seconds: float, target_speech_seconds: float,
+              min_rate: int = -20, max_rate: int = 50) -> int:
+    """음성 길이가 목표에 맞도록 새 말하기 속도(%)를 계산합니다.
+
+    음성 길이는 (1 + 속도/100)에 반비례한다고 보고 계산합니다.
+    """
+    if target_speech_seconds <= 0:
+        return max_rate
+    factor = (1 + current_rate / 100) * speech_seconds / target_speech_seconds
+    return int(max(min_rate, min(max_rate, round((factor - 1) * 100))))
+
+
+def _fit_to_target(scenes: list[Scene], speech: list[tts.Speech], work: Path, o: Options,
+                   log) -> tuple[list[tts.Speech], float]:
+    """말하기 속도를 바꿔 다시 만들고, 그래도 짧으면 장면 끝 여유를 늘려 목표 길이에 맞춥니다."""
+    target = float(o.target_seconds)
+    n = len(scenes)
+    padding = o.scene_padding
+    rate = tts.rate_percent(o.rate)
+    for _ in range(2):  # 속도 조절은 최대 두 번
+        total = sum(s.duration for s in speech)
+        target_speech = max(1.0, target - n * padding)
+        if abs(total - target_speech) / target_speech <= 0.03:
+            break
+        new_rate = plan_rate(rate, total, target_speech, o.min_rate, o.max_rate)
+        if new_rate == rate:
+            break
+        log(f"영상 길이 맞추기: 말하기 속도 {tts.format_rate(rate)} → {tts.format_rate(new_rate)}")
+        rate = new_rate
+        speech = _synthesize_all(scenes, work, o, tts.format_rate(rate), log)
+
+    total = sum(s.duration for s in speech)
+    if total + n * padding < target:
+        padding = min(o.max_scene_padding, max(padding, (target - total) / n))
+    else:  # 조금 길면 장면 끝 여유를 줄여 맞춥니다
+        padding = max(MIN_SCENE_PADDING, min(padding, (target - total) / n))
+    final = total + n * padding
+    if final > target * 1.1:
+        log(f"알림: 대본이 길어서 목표({target:.0f}초)보다 긴 약 {final:.0f}초 영상이 됩니다.")
+    elif final < target * 0.9:
+        log(f"알림: 대본이 짧아서 목표({target:.0f}초)보다 짧은 약 {final:.0f}초 영상이 됩니다.")
+    return speech, padding
 
 
 def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None,
@@ -209,11 +352,10 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
     work = Path(tempfile.mkdtemp(prefix="shorts_"))
     try:
         n = len(scenes)
-        speech: list[tts.Speech] = []
-        for i, scene in enumerate(scenes, 1):
-            log(f"[{i}/{n}] 음성 생성: {scene.text[:30]}")
-            speech.append(tts.synthesize(scene.text, work / f"voice{i:03d}.wav",
-                                         o.tts_engine, o.voice, o.rate))
+        speech = _synthesize_all(scenes, work, o, o.rate, log)
+        padding = o.scene_padding
+        if o.target_seconds:
+            speech, padding = _fit_to_target(scenes, speech, work, o, log)
 
         timed = [align.coverage(sc.text, sp.words) for sc, sp in zip(scenes, speech) if sp.words]
         if timed:
@@ -222,7 +364,7 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
             log("자막 싱크: 단어 시간 정보가 없어 글자 수로 추정")
 
         duration = o.transition_duration if o.transition != "none" else 0.0
-        timeline = plan_timeline([s.duration + o.scene_padding for s in speech], duration)
+        timeline = plan_timeline([s.duration + padding for s in speech], duration)
 
         cues: list[subtitles.Cue] = []
         audio_parts: list[Path] = []
@@ -245,7 +387,7 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
 
         label = TRANSITIONS.get(o.transition, ("", o.transition))[1]
         log(f"장면 잇는 중 (전환: {label})")
-        video = _join_video(clips, timeline, o.transition, work)
+        video = _join_video(clips, timeline, o.transition, work, o.preset_intermediate, o.threads)
         (work / "audio_list.txt").write_text(
             "".join(f"file '{a.name}'\n" for a in audio_parts), encoding="utf-8")
         ffmpeg.run(["-f", "concat", "-safe", "0", "-i", "audio_list.txt", "-c", "copy", "audio.wav"],
@@ -264,7 +406,7 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
         if o.fonts_dir:
             sub_filter += f":fontsdir={ffmpeg.escape_filter_value(str(Path(o.fonts_dir).resolve()))}"
 
-        args = ["-i", video.name, "-i", "audio.wav"]
+        args = [*_thread_args(o.threads), "-i", video.name, "-i", "audio.wav"]
         if o.bgm:
             args += ["-stream_loop", "-1", "-i", str(Path(o.bgm).resolve())]
             graph = (
@@ -276,7 +418,9 @@ def make_video(scenes: list[Scene], output: str | Path, o: Options | None = None
         else:
             args += ["-vf", sub_filter, "-map", "0:v", "-map", "1:a"]
         args += [
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", o.preset_final, "-crf", str(o.crf_final),
+            "-pix_fmt", "yuv420p",
+            *_thread_args(o.threads),
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             "-t", f"{timeline.total_seconds:.3f}", str(output),
         ]

@@ -71,9 +71,21 @@ def _edge(text: str, out_wav: Path, voice: str, rate: str) -> list[WordTiming]:
     return words
 
 
-def _silent(text: str, out_wav: Path) -> None:
+def rate_percent(rate: str) -> int:
+    """'+15%' 같은 속도 문자열을 정수(15)로 바꿉니다."""
+    try:
+        return int(str(rate).strip().rstrip("%"))
+    except ValueError as exc:
+        raise ValueError(f"말하기 속도 형식이 잘못되었습니다: {rate} (예: +10%)") from exc
+
+
+def format_rate(percent: int) -> str:
+    return f"{percent:+d}%"
+
+
+def _silent(text: str, out_wav: Path, rate: str = "+0%") -> None:
     chars = len(text.replace(" ", ""))
-    seconds = max(1.5, chars * SECONDS_PER_CHAR)
+    seconds = max(1.5, chars * SECONDS_PER_CHAR / (1 + rate_percent(rate) / 100))
     ffmpeg.run([
         "-f", "lavfi", "-i", f"anullsrc=r={SAMPLE_RATE}:cl=stereo",
         "-t", f"{seconds:.2f}", str(out_wav),
@@ -86,7 +98,7 @@ def synthesize(text: str, out_wav: Path, engine: str = "edge",
     if engine == "edge":
         words = _edge(text, out_wav, voice, rate)
     elif engine == "silent":
-        _silent(text, out_wav)
+        _silent(text, out_wav, rate)
         words = []
     else:
         raise ValueError(f"알 수 없는 TTS 엔진: {engine}")

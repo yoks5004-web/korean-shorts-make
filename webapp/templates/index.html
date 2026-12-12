@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block body %}
+<header class="topbar">
+  <div class="brand">🎬 쇼츠 자동 제작기</div>
+  {% if show_logout %}
+  <form method="post" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="link" type="submit">로그아웃</button>
+  </form>
+  {% endif %}
+</header>
+
+<main class="wrap">
+  <!-- 1. 만들기 화면 -->
+  <form id="make-form" class="stack" novalidate>
+    <section class="card">
+      <div class="row-between">
+        <label class="label" for="script">① 대본 입력</label>
+        <button type="button" class="chip small" id="sample-btn">예시 넣기</button>
+      </div>
+      <textarea id="script" name="script" class="input script" rows="10" maxlength="2000"
+        placeholder="여기에 한국어 대본을 붙여 넣으세요.&#10;&#10;문장 단위로 자동으로 장면이 나뉩니다.&#10;강조하고 싶은 말은 *별표*로 감싸면 자막이 노란색이 됩니다."></textarea>
+      <div class="row-between hint">
+        <span id="char-count">0자</span>
+        <span id="char-advice"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <span class="label">② 영상 길이</span>
+      <div class="segmented" role="radiogroup">
+        {% for d in durations %}
+        <label><input type="radio" name="duration" value="{{ d }}" {% if d == 45 %}checked{% endif %}
+               data-min="{{ recommended[d][0] }}" data-max="{{ recommended[d][1] }}"><span>{{ d }}초</span></label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card">
+      <span class="label">③ 내레이션 목소리</span>
+      <div class="segmented" role="radiogroup">
+        {% for key, (name, _) in voices.items() %}
+        <label><input type="radio" name="voice" value="{{ key }}" {% if loop.first %}checked{% endif %}><span>{{ name }}</span></label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card">
+      <span class="label">④ 배경음악 <small class="muted">(저작권 걱정 없는 자체 제작 음악)</small></span>
+      <div class="chips" role="radiogroup">
+        {% for key, name in bgm_choices.items() %}
+        <label><input type="radio" name="bgm" value="{{ key }}" {% if key == 'calm' %}checked{% endif %}><span>{{ name }}</span></label>
+        {% endfor %}
+      </div>
+      <div id="bgm-upload" class="hidden">
+        <input class="input" type="file" name="bgm_file" accept="audio/*,.mp3,.m4a,.wav,.ogg">
+        <p class="hint">MP3·M4A·WAV, 15MB 이하. 저작권이 있는 음악은 쓰지 마세요.</p>
+      </div>
+      <label class="label small" for="bgm_volume">배경음악 크기 <span id="vol-label">보통</span></label>
+      <input type="range" id="bgm_volume" name="bgm_volume" min="0.04" max="0.3" step="0.02" value="0.12">
+    </section>
+
+    <details class="card">
+      <summary>더 많은 설정 (선택)</summary>
+      <div class="stack">
+        <div>
+          <label class="label small" for="title">화면 위쪽 고정 제목</label>
+          <input class="input" id="title" name="title" maxlength="40" placeholder="예: 하루 물 8잔의 *진실*">
+          <p class="hint">'|'를 넣으면 두 줄, *별표*는 강조 색입니다.</p>
+        </div>
+        <div>
+          <label class="label small" for="topic">사진 검색 주제어</label>
+          <input class="input" id="topic" name="topic" maxlength="40" placeholder="예: 바다, coffee, 건강">
+          <p class="hint">장면에 맞는 사진을 못 찾을 때 이 주제로 찾습니다.{% if not image_search %} (지금은 서버에서 사진 검색이 꺼져 있습니다){% endif %}</p>
+        </div>
+        <div>
+          <label class="label small" for="transition">장면 전환 효과</label>
+          <select class="input" id="transition" name="transition">
+            {% for key, name in transitions %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" id="active_word" checked> 지금 읽는 단어를 하늘색으로 강조</label>
+        <div>
+          <label class="label small" for="images">내 사진 쓰기 (최대 {{ max_images }}장)</label>
+          <input class="input" type="file" id="images" name="images" accept="image/*" multiple>
+          <p class="hint">올린 사진은 앞 장면부터 순서대로 쓰이고, 나머지 장면은 자동으로 사진을 찾습니다. 한 장 10MB, 전체 {{ max_upload_mb }}MB 이하.</p>
+        </div>
+      </div>
+    </details>
+
+    <p id="form-error" class="error hidden" role="alert"></p>
+    <button id="make-btn" class="btn primary block big" type="submit">🎬 영상 만들기</button>
+  </form>
+
+  <!-- 2. 진행 화면 -->
+  <section id="progress-card" class="card hidden" aria-live="polite">
+    <h2>영상을 만들고 있어요</h2>
+    <div class="progress"><div id="progress-bar"></div></div>
+    <div class="row-between"><strong id="progress-pct">0%</strong><span id="elapsed" class="muted"></span></div>
+    <p id="progress-msg">준비 중</p>
+    <p class="hint">보통 1~5분 걸립니다(서버 성능에 따라 더 걸릴 수 있어요). 화면을 꺼도 서버에서 계속 만들어지며, 이 사이트에 다시 들어오면 이어서 볼 수 있어요.</p>
+  </section>
+
+  <!-- 3. 결과 화면 -->
+  <section id="result-card" class="card hidden">
+    <h2>완성되었습니다! 🎉</h2>
+    <video id="preview" class="preview" controls playsinline preload="metadata"></video>
+    <p id="result-info" class="muted center"></p>
+    <ul id="notices" class="notices"></ul>
+    <a id="download-video" class="btn primary block big" href="#">⬇ MP4 다운로드</a>
+    <div class="row gap">
+      <a id="download-thumb" class="btn block" href="#">썸네일 받기</a>
+      <a id="download-srt" class="btn block" href="#">자막(SRT) 받기</a>
+    </div>
+    <div id="credits-box" class="hidden">
+      <label class="label small" for="credits">이미지 출처 (영상 설명란에 붙여 넣으세요)</label>
+      <textarea id="credits" class="input" rows="4" readonly></textarea>
+      <button type="button" class="btn block" id="copy-credits">출처 복사하기</button>
+    </div>
+    <p class="hint">다운로드한 영상은 갤럭시 <b>내 파일 → 다운로드</b> 또는 <b>갤러리</b>에서 볼 수 있어요. 서버의 영상은 다운로드 1시간 뒤(다운로드하지 않으면 24시간 뒤) 자동으로 지워집니다.</p>
+    <button type="button" class="btn block" id="again-btn">새 영상 만들기</button>
+  </section>
+
+  <!-- 4. 오류 화면 -->
+  <section id="error-card" class="card hidden" role="alert">
+    <h2>영상을 만들지 못했어요</h2>
+    <p id="error-msg" class="error"></p>
+    <button type="button" class="btn primary block" id="retry-btn">대본 고쳐서 다시 만들기</button>
+  </section>
+
+  <!-- 최근 영상 -->
+  <section class="card" id="recent-card">
+    <div class="row-between">
+      <span class="label">최근 만든 영상</span>
+      <button type="button" class="chip small" id="refresh-btn">새로 고침</button>
+    </div>
+    <ul id="recent" class="recent"><li class="muted">아직 없습니다.</li></ul>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% endblock %}

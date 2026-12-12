@@ -36,6 +36,7 @@ class Scene:
     caption: str = ""          # 자막용 대사 (*강조* 표시 포함)
     title: str | None = None   # 이 장면 동안 위쪽에 고정할 제목 (| 는 줄바꿈, *강조* 가능)
     thumbnail: str | None = None  # 썸네일로 쓸 장면이면 썸네일 문구 ("" = 문구는 자동)
+    motion: str = "zoomin"     # 사진 움직임: zoomin | zoomout | panleft | panright | panup | pandown
 
     def __post_init__(self):
         if not self.caption:

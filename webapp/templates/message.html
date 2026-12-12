@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 쇼츠 자동 제작기{% endblock %}
+{% block body %}
+<main class="wrap narrow">
+  <div class="brand big">🎬 쇼츠 자동 제작기</div>
+  <div class="card">
+    <h2>{{ title }}</h2>
+    <p>{{ message }}</p>
+    <a class="btn block" href="{{ url_for('index') }}">처음 화면으로</a>
+  </div>
+</main>
+{% endblock %}
